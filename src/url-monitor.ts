@@ -15,7 +15,7 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import type { Db, Game, Studio, Upload } from './db.ts';
 import { BlockedUrlError, checkUrl, type Fetcher } from './net-guard.ts';
 import { headersFor, isSafeFilePath } from './paths.ts';
-import { putChannelAsset, readChannelAsset } from './cdn-channel-asset.ts';
+import { isChannelAsset, putChannelAsset, readChannelAsset } from './cdn-channel-asset.ts';
 import { shipChannelLayer } from './cdn-outer-wrapper.ts';
 import type { Storage } from './storage.ts';
 
@@ -364,7 +364,8 @@ export async function checkMonitor(env: MonitorEnv, monitor: UrlMonitor, opts: {
       for (let p = queue.shift(); p; p = queue.shift()) await copyOne(p);
     }));
 
-    const removed = [...stored.keys()].filter((p) => !(p in after));
+    // The shared channel script (Analytics.2d) is Vault's, not the monitored game's: never a stale file.
+    const removed = [...stored.keys()].filter((p) => !(p in after) && !isChannelAsset(p));
     const build = db.build(game.id, monitor.ref_name);
     const count = Object.keys(after).length;
     const note = [

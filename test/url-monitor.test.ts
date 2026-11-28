@@ -144,7 +144,7 @@ describe('copying a monitored game', () => {
     const r = await check();
     assert.equal(r.status, 'changed');
     assert.match(r.message, /Copied 3 files/);
-    assert.deepEqual(stored(), [`${PREFIX}Build/game.js`, `${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`]);
+    assert.deepEqual(stored(), [`${PREFIX}Build/game.js`, `${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`, `${PREFIX}vault-channel.js`]);
     assert.equal(text(`${PREFIX}index.html`), '<h1>v1</h1>');
     assert.deepEqual([...staging.data.get(`${PREFIX}Build/game.wasm.br`)!], [1, 2, 3, 4]); // precompressed files are kept as they are
     assert.equal(staging.headers.get(`${PREFIX}Build/game.wasm.br`)!.contentEncoding, 'br');
@@ -185,7 +185,7 @@ describe('copying a monitored game', () => {
     const r = await check();
     assert.equal(r.status, 'changed');
     assert.deepEqual([r.changed, r.removed, r.files], [2, 1, 3]);
-    assert.deepEqual(stored(), [`${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`, `${PREFIX}levels/1.json`]);
+    assert.deepEqual(stored(), [`${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`, `${PREFIX}levels/1.json`, `${PREFIX}vault-channel.js`]);
     assert.equal(text(`${PREFIX}index.html`), '<h1>v2</h1>');
     assert.notEqual(db.build(monitor.game_id, 'web-copy')!.commit_sha, first);
     assert.equal(site.gets('/tide/Build/game.wasm.br'), 2); // asked twice, downloaded once (304 the second time)
@@ -198,7 +198,7 @@ describe('copying a monitored game', () => {
     assert.equal(r.status, 'error');
     assert.match(r.message, /Build\/game\.js answered 500.*wasn’t changed/);
     assert.equal(text(`${PREFIX}index.html`), '<h1>v1</h1>');
-    assert.deepEqual(stored(), [`${PREFIX}Build/game.js`, `${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`]);
+    assert.deepEqual(stored(), [`${PREFIX}Build/game.js`, `${PREFIX}Build/game.wasm.br`, `${PREFIX}index.html`, `${PREFIX}vault-channel.js`]);
     assert.equal(monitor.last_status, 'error');
     // and the next good check picks the change up
     site.set({ '/tide/Build/game.js': 'js v2' });
@@ -256,7 +256,7 @@ describe('following links, end to end', () => {
     const r = await check();
     assert.equal(r.status, 'changed');
     assert.match(r.message, /Copied 2 files.*1 linked file couldn’t be fetched and was left out: gone\.png/);
-    assert.deepEqual(stored(), [`${PREFIX}game.js`, `${PREFIX}index.html`]);
+    assert.deepEqual(stored(), [`${PREFIX}game.js`, `${PREFIX}index.html`, `${PREFIX}vault-channel.js`]);
     site.pages.delete('/tide/index.html');
     assert.match((await check()).message, /games\.example\.org\/tide\/ answered 404/);
     assert.equal(site.gets('/tide/index.html'), 0); // the page is fetched at the folder address, as players load it

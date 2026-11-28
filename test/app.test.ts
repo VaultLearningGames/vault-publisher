@@ -143,7 +143,7 @@ describe('publishing a preview', () => {
     const res = await post(`/v1/previews/${json.upload_id}/finalize`, 'wake');
     assert.equal(res.status, 200);
     assert.equal(storage.objects.has('fielddaylab/aqualab/feature_new-map/Build/old.data'), false);
-    assert.equal(storage.objects.size, 2);
+    assert.equal(storage.objects.size, 3, 'the two build files plus the shared vault-channel.js');
     const build = db.build(db.game(1, 'aqualab')!.id, 'feature_new-map');
     assert.equal(build?.status, 'live');
     assert.equal(build?.ref_type, 'branch');
@@ -221,7 +221,7 @@ describe('deleting and cleanup', () => {
     uploadAll(json);
     await post(`/v1/previews/${json.upload_id}/finalize`, 'wake');
     const res = await post('/v1/previews/delete', 'wake', { game: 'aqualab', ref: 'feature/new-map' });
-    assert.deepEqual(await res.json(), { deleted: 2 });
+    assert.deepEqual(await res.json(), { deleted: 3 });
     assert.equal(storage.objects.size, 0);
     assert.equal(db.build(1, 'feature_new-map')?.status, 'deleted');
   });
@@ -262,7 +262,7 @@ describe('production releases', () => {
     const res = await approve();
     assert.equal(res.status, 200);
     assert.equal(((await res.json()) as any).url, 'https://cdn.example.org/fielddaylab/aqualab/_releases/m3.2/');
-    assert.deepEqual([...prod.objects.keys()].sort(), ['fielddaylab/aqualab/_releases/m3.2/Build/game.wasm.br', 'fielddaylab/aqualab/_releases/m3.2/index.html']);
+    assert.deepEqual([...prod.objects.keys()].sort(), ['fielddaylab/aqualab/_releases/m3.2/Build/game.wasm.br', 'fielddaylab/aqualab/_releases/m3.2/index.html', 'fielddaylab/aqualab/_releases/m3.2/vault-channel.js']);
     const wasm = prod.headers.get('fielddaylab/aqualab/_releases/m3.2/Build/game.wasm.br')!;
     assert.equal(wasm.cacheControl, 'public, max-age=31536000, immutable');
     assert.equal(wasm.contentEncoding, 'br');
@@ -347,7 +347,7 @@ describe('production releases', () => {
     db.setSetting('release_copy:1:m3.2', `${b.id}:${b.updated_at}:${b.commit_sha}`);
     const res = await approve();
     assert.equal(res.status, 200);
-    assert.equal(db.release(1, 'm3.2')?.file_count, 2);
+    assert.equal(db.release(1, 'm3.2')?.file_count, 3);
     assert.equal(db.setting('release_copy:1:m3.2'), '');
   });
 
@@ -385,7 +385,7 @@ describe('production releases', () => {
     const live = () => [...prod.objects.keys()].filter((k) => !k.includes('/_releases/')).sort();
     let res = await promote('m3.2');
     assert.deepEqual(await res.json(), { current: 'm3.2', previous: null, rollback: false, url: 'https://cdn.example.org/fielddaylab/aqualab/' });
-    assert.deepEqual(live(), ['fielddaylab/aqualab/Build/game.wasm.br', 'fielddaylab/aqualab/current.json', 'fielddaylab/aqualab/index.html']);
+    assert.deepEqual(live(), ['fielddaylab/aqualab/Build/game.wasm.br', 'fielddaylab/aqualab/current.json', 'fielddaylab/aqualab/index.html', 'fielddaylab/aqualab/vault-channel.js']);
     const wasm = prod.headers.get('fielddaylab/aqualab/Build/game.wasm.br')!;
     assert.equal(wasm.cacheControl, 'no-cache');   // overwritten on every switch: revalidate (304s are cheap)
     assert.equal(wasm.contentEncoding, 'br');
@@ -399,7 +399,7 @@ describe('production releases', () => {
     assert.equal(((await res.json()) as any).rollback, true);
     assert.ok(!prod.objects.has('fielddaylab/aqualab/Build/old-only.js'));
     assert.match(new TextDecoder().decode(prod.data.get('fielddaylab/aqualab/current.json')), /"version":"m3.1"/);
-    assert.equal(prod.objects.size, 7); // 2 releases × 2 files + 2 live files + current.json
+    assert.equal(prod.objects.size, 10); // 2 releases × 3 files (incl. vault-channel.js) + 3 live files + current.json
     const list = (await (await app.request('/v1/releases/fielddaylab/aqualab')).json()) as any;
     assert.equal(list.current, 'm3.1');
     assert.deepEqual(list.releases.map((r: any) => r.version), ['m3.2', 'm3.1']);
@@ -523,7 +523,7 @@ describe('production releases', () => {
       const res = await publish();
       assert.equal(res.status, 200);
       assert.deepEqual(pick(await res.json(), ['done', 'promoted', 'current']), { done: true, promoted: true, current: 'm3.2' });
-      assert.deepEqual(copies, ['fielddaylab/aqualab/index.html'], 'only what the saved progress says is left');
+      assert.deepEqual(copies, ['fielddaylab/aqualab/vault-channel.js', 'fielddaylab/aqualab/index.html'], 'only what the saved progress says is left (index.html still last)');
       assert.equal((await stuck).status, 409);
       assert.equal(db.setting('release_live:1'), '');
     } finally {

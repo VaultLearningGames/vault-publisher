@@ -25,6 +25,7 @@ import { registerImageMigration } from './image-migration.ts';
 import { githubAccount, githubRepository, registerPeople, type GitHubAccountLookup, type GitHubRepositoryLookup } from './people.ts';
 import { buildOrigin, registerUploads } from './uploads.ts';
 import { registerBlogAdmin } from './blog-admin.ts';
+import { fetchProductionCatalog, importProductionContent } from './import-production.ts';
 import type { MonitorEnv } from '../url-monitor.ts';
 import { DeployStatusCache, deployBranch, siteDeployBranch, getScheduledDeploy, githubRunsFetcher, settleScheduled, withDeployEta, type DeployStatus, type RunsFetcher, type SettingsStore } from '../deploy-status.ts';
 import { formatDeployEta } from '../deploy-eta.ts';
@@ -868,6 +869,18 @@ export function registerPortal(app: Hono, deps: PortalDeps) {
     }
     return c.json({ ok: true, website });
   });
+
+  // Staging only: import production content (listings and featured games) from the production portal's
+  // public catalog. The button is shown on the staging banner; this is the endpoint it calls.
+  const prodUrl = stagingProductionUrl(cfg.baseUrl);
+  if (prodUrl) {
+    app.post('/portal/api/import-production', async (c) => {
+      const u = apiUser(c);
+      const catalog = await fetchProductionCatalog(`${prodUrl}/v1/catalog`, deps.fetch);
+      const summary = importProductionContent(db, catalog, actor(u));
+      return c.json({ ok: true, ...summary });
+    });
+  }
 
   registerListingPages(app, listingHelpers);
   registerFeaturedApi(app, listingHelpers);

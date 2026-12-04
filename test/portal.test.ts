@@ -496,3 +496,92 @@ describe('portal address', () => {
     assert.equal((await app.request('/health', { headers: { host: 'vault-publisher-abc-uc.a.run.app' } })).status, 200);
   });
 });
+
+describe('import production content (staging only)', () => {
+  // The test portal URL (https://portal.test) is not a staging URL, so the endpoint is not registered.
+  test('endpoint is not registered on a non-staging portal', async () => {
+    const r = await app.request('/portal/api/import-production', { method: 'POST', headers: { 'X-Requested-With': 'vault-portal' } });
+    assert.equal(r.status, 404);
+  });
+
+  // A staging portal (URL contains "staging") registers the endpoint.
+  test('staging portal: signed-out request is refused', async () => {
+    const stagingApp = createApp({
+      db, staging, production: prod, verifier,
+      stagingPublicUrl: 'https://stg.test', prodPublicUrl: 'https://prod.test',
+      adminRepository: 'VaultLearningGames/vault-publisher', adminEnvironment: 'production',
+      previewRetentionDays: 90, taskInvokerEmail: 'x@y',
+      portal: {
+        baseUrl: 'https://portal-staging.test', sessionSecret: SECRET, vaultAdmins: ['boss'],
+        oauth: { authorizeUrl: () => 'https://github.test/', exchange: async (code: string) => ({ github_id: `id-${code}`, login: code, name: null, avatar_url: null }) },
+      },
+    });
+    const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { 'X-Requested-With': 'vault-portal' } });
+    assert.equal(r.status, 401);
+  });
+
+  test('staging portal: signed-in user imports production content', async () => {
+    const stagingDb = new Db(':memory:');
+    stagingDb.syncStudios([{ slug: 'fieldday', name: 'Field Day Lab', github_owner: 'fielddaylab', github_owner_id: '1881825' }]);
+    const catalog = {
+      version: 1, generated_at: '2026-01-01T00:00:00Z',
+      featured: [{ slug: 'wake', blurb: 'test', image: '', sequence: 1 }],
+      studios: [{ slug: 'fieldday', name: 'Field Day Lab', url: null }],
+      games: [{
+        slug: 'wake', title: 'Wake', studio: { slug: 'fieldday', name: 'Field Day Lab', url: null },
+        makers: ['Field Day Lab'], short_description: '', about: '', grades: [], subjects: [], topics: [],
+        standards: [], related_curriculum: '', gameplay_video: '', hero_image: '', thumb_image: '',
+        screenshots: [], card_title: 'Wake', card_excerpt: '', card_categories: [], card_tags: [],
+        seo_title: 'Wake', seo_description: '', created_at: '2026-01-01T00:00:00Z',
+        page_address: 'wake', aliases: [], page_layout: 'standard', theme: 'light',
+        hero_background: null, logo_image: null,
+        play: { url: '', source: 'url' as const, release: null, embed: true, fit: null, min_width: null, min_height: null },
+        published_at: '2026-01-01T00:00:00Z',
+      }],
+      images: [],
+    };
+    const fetchFn = (async () => new Response(JSON.stringify(catalog), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+    const stagingApp = createApp({
+      db: stagingDb, staging: new FakeStorage(), production: new FakeStorage(), verifier,
+      stagingPublicUrl: 'https://stg.test', prodPublicUrl: 'https://prod.test',
+      adminRepository: 'VaultLearningGames/vault-publisher', adminEnvironment: 'production',
+      previewRetentionDays: 90, taskInvokerEmail: 'x@y',
+      portal: {
+        baseUrl: 'https://portal-staging.test', sessionSecret: SECRET, vaultAdmins: ['boss'],
+        oauth: { authorizeUrl: () => 'https://github.test/', exchange: async (code: string) => ({ github_id: `id-${code}`, login: code, name: null, avatar_url: null }) },
+      },
+      fetch: fetchFn,
+    });
+    // Sign in
+    const u = stagingDb.upsertUser({ github_id: 'id-boss', login: 'boss', name: null, avatar_url: null });
+    const cookie = `vault_session=${signSession(u.id, SECRET)}`;
+    const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'vault-portal', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 200);
+    const body = (await r.json()) as any;
+    assert.equal(body.ok, true);
+    assert.equal(body.listingsCreated, 1);
+    assert.ok(stagingDb.listing('wake'));
+    assert.ok(stagingDb.listing('wake')!.published);
+  });
+
+  test('staging portal: fetch failure returns an error', async () => {
+    const stagingDb = new Db(':memory:');
+    stagingDb.syncStudios([{ slug: 'fieldday', name: 'Field Day Lab', github_owner: 'fielddaylab', github_owner_id: '1881825' }]);
+    const fetchFn = (async () => new Response('Not Found', { status: 404 })) as typeof fetch;
+    const stagingApp = createApp({
+      db: stagingDb, staging: new FakeStorage(), production: new FakeStorage(), verifier,
+      stagingPublicUrl: 'https://stg.test', prodPublicUrl: 'https://prod.test',
+      adminRepository: 'VaultLearningGames/vault-publisher', adminEnvironment: 'production',
+      previewRetentionDays: 90, taskInvokerEmail: 'x@y',
+      portal: {
+        baseUrl: 'https://portal-staging.test', sessionSecret: SECRET, vaultAdmins: ['boss'],
+        oauth: { authorizeUrl: () => 'https://github.test/', exchange: async (code: string) => ({ github_id: `id-${code}`, login: code, name: null, avatar_url: null }) },
+      },
+      fetch: fetchFn,
+    });
+    const u = stagingDb.upsertUser({ github_id: 'id-boss', login: 'boss', name: null, avatar_url: null });
+    const cookie = `vault_session=${signSession(u.id, SECRET)}`;
+    const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'vault-portal', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 500);
+  });
+});

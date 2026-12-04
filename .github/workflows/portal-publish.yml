@@ -1,0 +1,183 @@
+name: Publish portal data to the site
+
+# Publishes the portal's data (listings, blog, featured games) to the website on a 5-minute interval.
+# The portal commits content to vault-site's staging or production branch when an edit happens
+# (src/portal/site-rebuild.ts). This workflow is the periodic safety net: it checks whether the
+# site's branch has moved past the last successful publish and, when it has, starts the site's
+# build and deploy (vault-site's "Deploy (site)" workflow) so the website reflects the edit.
+#
+# The site's build (Hugo) and deploy (Cloudflare) run in vault-site's own workflow, transparently:
+# this workflow only starts that run, by a commit to the branch (deploy.yml runs on: push).
+#
+#   staging    → vault-site branch "staging"    → vaultlearninggames-staging.org
+#   production → vault-site branch "production" → vaultlearninggames.org
+#
+# One-time setup: the environment's VAULT_SITE_READ_TOKEN (read) and the GitHub App credentials
+# (write) are already in the staging and production environments (docs/setup.md).
+on:
+  schedule:
+    - cron: '*/5 * * * *'   # every five minutes
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: System to publish
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Portal publish (${{ matrix.environment }})
+    runs-on: ubuntu-latest
+    # One run per environment at a time: a second run of the same branch would race the first's
+    # commit, and the site's own deploy (which this starts) is not safe to overlap.
+    # Staging and production are independent groups and run in parallel.
+    concurrency:
+      group: portal-publish-${{ matrix.environment }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(github.event_name == 'schedule' && '["staging","production"]' || format('["{0}"]', inputs.environment)) }}
+    environment: ${{ matrix.environment }}
+    steps:
+    - name: Check whether the site is already up to date
+      id: check
+      env:
+        ENVIRONMENT: ${{ matrix.environment }}
+        REPO: VaultLearningGames/vault-site
+        TOKEN: ${{ secrets.VAULT_SITE_READ_TOKEN }}
+        API: https://api.github.com
+      run: |
+        set -eu
+        branch="$ENVIRONMENT"
+        echo "=== Portal publish ($ENVIRONMENT) ==="
+        echo "Branch: $branch"
+        echo "Portal-data paths: content/, data/, static/, assets/"
+
+        # The token is a secret; mask it so it never appears in the log.
+        [ -n "$TOKEN" ] || { echo "::notice title=No token::VAULT_SITE_READ_TOKEN is not set; skipping the up-to-date check."; echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0; }
+        echo "::add-mask::$TOKEN"
+
+        # Current tip of the branch.
+        head_sha=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/branches/$branch" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).commit.sha))")
+        echo "Branch tip: $head_sha"
+
+        # The last successful "Deploy (site)" run on this branch.
+        wf_id=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/actions/workflows?per_page=100" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const w=JSON.parse(d).workflows||[];console.log(w.find(x=>x.name==='Deploy (site)')?.id??'')})")
+        if [ -z "$wf_id" ]; then
+          echo "No 'Deploy (site)' workflow found in $REPO; proceeding to publish."
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        last_sha=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/actions/workflows/$wf_id/runs?branch=$branch&status=completed&conclusion=success&per_page=1" \
+          | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const r=(JSON.parse(d).workflow_runs||[])[0];console.log(r?.head_sha??'')})")
+
+        if [ "$head_sha" = "$last_sha" ]; then
+          echo "Branch tip matches the last successful publish ($head_sha). Nothing to do."
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "Branch tip ($head_sha) differs from the last successful publish (${last_sha:-none}). Proceeding to build."
+        echo "changed=true" >> "$GITHUB_OUTPUT"
+
+    - name: Publish to the site (start the build and deploy)
+      if: steps.check.outputs.changed == 'true'
+      env:
+        ENVIRONMENT: ${{ matrix.environment }}
+        REPO: VaultLearningGames/vault-site
+        API: https://api.github.com
+        APP_ID: ${{ vars.VAULT_SITE_APP_ID }}
+        INSTALLATION_ID: ${{ vars.VAULT_SITE_APP_INSTALLATION_ID }}
+        PRIVATE_KEY: ${{ secrets.VAULT_SITE_APP_PRIVATE_KEY }}
+        AUTHOR_NAME: ${{ vars.SITE_COMMIT_AUTHOR_NAME || 'vault-portal-bot' }}
+        AUTHOR_EMAIL: ${{ vars.SITE_COMMIT_AUTHOR_EMAIL || 'vault-portal-bot@users.noreply.github.com' }}
+      run: |
+        set -eu
+        branch="$ENVIRONMENT"
+        # Each run targets exactly one branch: staging or production, never both.
+        case "$branch" in staging|production) ;; *) echo "::error::unexpected branch '$branch'"; exit 1 ;; esac
+        echo "Deploying $REPO branch $branch → $([ "$branch" = staging ] && echo 'vaultlearninggames-staging.org' || echo 'vaultlearninggames.org')"
+
+        # Build the publish command: a same-tree commit to the branch starts Deploy (site) (on: push).
+        # The site's own workflow then runs hugo and the Cloudflare deploy — this step only starts it.
+        node --input-type=module <<'SCRIPT'
+        import crypto from 'node:crypto';
+        const env = process.env;
+        const repo = env.REPO, branch = env.ENVIRONMENT, api = env.API;
+        const appId = env.APP_ID, installationId = env.INSTALLATION_ID, key = (env.PRIVATE_KEY ?? '').replace(/\\n/g, '\n').trim();
+        const author = { name: env.AUTHOR_NAME, email: env.AUTHOR_EMAIL };
+
+        if (!appId || !installationId || !key) {
+          console.error('::error::GitHub App credentials (VAULT_SITE_APP_ID, VAULT_SITE_APP_INSTALLATION_ID, VAULT_SITE_APP_PRIVATE_KEY) are not set in the environment.');
+          process.exit(1);
+        }
+
+        // 1. Mint a short-lived installation token from the App key.
+        const header = { alg: 'RS256', typ: 'JWT' };
+        const now = Math.floor(Date.now() / 1000);
+        const jwt = [
+          Buffer.from(JSON.stringify(header)).toString('base64url'),
+          Buffer.from(JSON.stringify({ iat: now - 10, exp: now + 600, iss: appId })).toString('base64url'),
+          crypto.sign('RSA-SHA256',
+            Buffer.from(JSON.stringify(header)).toString('base64url') + '.' +
+            Buffer.from(JSON.stringify({ iat: now - 10, exp: now + 600, iss: appId })).toString('base64url'),
+            key).toString('base64url'),
+        ].join('.');
+
+        const tokRes = await fetch(`${api}/app/installations/${installationId}/access_tokens`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vault-portal-publish', 'Content-Type': 'application/json' },
+        });
+        if (!tokRes.ok) throw new Error(`installation token: GitHub ${tokRes.status} ${(await tokRes.text()).slice(0, 200)}`);
+        const { token } = await tokRes.json();
+        // Mask the token immediately; it must never appear in the log.
+        console.log(`::add-mask::${token}`);
+
+        const h = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vault-portal-publish', 'Content-Type': 'application/json' };
+        const get = async (path) => {
+          const r = await fetch(`${api}/repos/${repo}${path}`, { headers: h });
+          if (!r.ok) throw new Error(`GET ${path}: GitHub ${r.status} ${(await r.text()).slice(0, 200)}`);
+          return r.json();
+        };
+
+        // 2. Same-tree commit: the tree is the parent's, so no file changes — the push is only the trigger.
+        const head = await get(`/branches/${branch}`);
+        const headSha = head.commit.sha;
+        const parent = await get(`/commits/${headSha}`);
+        const tree = parent.tree.sha;
+        const msg = `chore: portal publish check (${new Date().toISOString()})\n\nPeriodic safety-net publish: the branch moved past the last successful\nsite build, so this starts Deploy (site) again. Same tree as the parent:\nno file changes; the commit is only the trigger.`;
+        const made = await fetch(`${api}/repos/${repo}/git/commits`, {
+          method: 'POST', headers: h,
+          body: JSON.stringify({ message: msg, tree, parents: [headSha], author, committer: author }),
+        });
+        if (!made.ok) throw new Error(`POST /git/commits: GitHub ${made.status} ${(await made.text()).slice(0, 200)}`);
+        const commit = await made.json();
+
+        // 3. Move the branch (fast-forward only; a lost race costs a retry, not a force).
+        let lastErr = '';
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const upd = await fetch(`${api}/repos/${repo}/git/refs/heads/${branch}`, {
+            method: 'PATCH', headers: h, body: JSON.stringify({ sha: commit.sha, force: false }),
+          });
+          if (upd.status === 200) break;
+          lastErr = `PATCH ref: GitHub ${upd.status} ${(await upd.text()).slice(0, 200)}`;
+          if (upd.status !== 422) throw new Error(lastErr);
+          // Re-read and retry: the branch moved between our read and our push.
+          const h2 = await get(`/branches/${branch}`);
+          const p2 = await get(`/commits/${h2.commit.sha}`);
+          const c2 = await fetch(`${api}/repos/${repo}/git/commits`, {
+            method: 'POST', headers: h,
+            body: JSON.stringify({ message: msg, tree: p2.tree.sha, parents: [h2.commit.sha], author, committer: author }),
+          });
+          const commit2 = await c2.json();
+          commit.sha = commit2.sha;
+        }
+        console.log(`Published to ${repo} branch ${branch} (${commit.sha.slice(0, 7)}). Deploy (site) is starting.`);
+        SCRIPT

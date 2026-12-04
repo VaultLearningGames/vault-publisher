@@ -195,8 +195,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE studios ADD COLUMN website TEXT;
   `,
-  // v10: how each studio was created: 'file' (studios.json, which stays authoritative for the studios it lists),
-  // 'import' (the site listing import) or 'portal' (a Vault admin). NULL: from before v10 and not in studios.json.
+  // v10: how each studio was created: 'file' (the old studios.json seed, now migrated into the database —
+  // docs/json-to-sqlite.md), 'import' (the site listing import) or 'portal' (a Vault admin).
+  // NULL: from before v10 and not in the seed.
   `
   ALTER TABLE studios ADD COLUMN source TEXT;
   UPDATE studios SET source = 'import' WHERE slug IN (SELECT target FROM audit_log WHERE action = 'studio.create');
@@ -225,7 +226,7 @@ const MIGRATIONS = [
   // (VaultLearningGames hosts other studios' games). A repository listed here publishes for that studio whatever
   // its owner; every other repository still goes by its owner (studios.github_owner_id). repository_id is GitHub's
   // numeric repository id (it survives renames); repository is "owner/name", for display only.
-  // source: 'file' (studios.json, which stays authoritative for the repositories it lists) or 'portal' (a Vault admin).
+  // source: 'file' (from the old studios.json seed) or 'portal' (a Vault admin).
   `
   CREATE TABLE studio_repositories (
     repository_id TEXT PRIMARY KEY,
@@ -389,7 +390,7 @@ export interface StudioRepository {
   created_by: string;
   source: 'file' | 'portal';
 }
-// studios.json: one studio's "repositories" entries.
+// The old studios.json seed: one studio's "repositories" entries.
 export interface StudioRepositoriesFile { slug: string; repositories?: unknown }
 export interface RepositorySyncResult { bound: string[]; removed: string[]; skipped: string[] }
 // "owner/name" as GitHub writes it, and GitHub's numeric repository id as text.
@@ -689,8 +690,9 @@ export class Db {
     }
   }
 
-  // studios.json is the source of truth for the studios it lists (which GitHub orgs may publish). A studio is identified
-  // by its GitHub owner id, so changing its slug in studios.json renames it in place (its games stay attached). Studios
+  // The old studios.json seed, applied to the database (setup and tests only): authoritative for the studios it lists
+  // while it is applied. A studio is identified by its GitHub owner id, so changing a seed entry's slug renames it in
+  // place (its games stay attached). Studios
   // that only get content through Vault have no GitHub org; they use a placeholder id like "vault:ucalgary" that can
   // never match a real (numeric) GitHub id. Studios the file doesn't list (created in the portal or by the listing
   // import) are never changed or deleted; an entry whose slug is already another studio's is skipped and returned.
@@ -734,7 +736,7 @@ export class Db {
     if (sharedWith.length)
       warnings.push(`GitHub owner id ${studio.github_owner_id} is also registered to ${sharedWith.map((s) => s.name).join(', ')}; only this studio's own rows are removed.`);
     if (studio.source === 'file')
-      warnings.push('This studio is listed in studios.json; it is created again at the next startup unless that entry is removed.');
+      warnings.push('This studio came from the old studios seed (studios.json); its entry is gone from the repository, so it is not created again.');
     this.sqlite.exec('BEGIN');
     try {
       const games = Number((this.sqlite.prepare('SELECT COUNT(*) AS n FROM games WHERE studio_id = ?').get(id) as { n: number }).n);
@@ -743,7 +745,7 @@ export class Db {
       const memberships = this.memberships(id);
       const repositories = this.studioRepositories(id);
       if (repositories.some((r) => r.source === 'file'))
-        warnings.push('studios.json assigns repositories to this studio; they stop publishing for it until the studio is created again.');
+        warnings.push('repositories from the old studios seed publish for this studio; they stop publishing for it until it is created again.');
       if (opts.dryRun) {
         this.sqlite.exec('ROLLBACK');
         return { dryRun: true, studio, memberships, repositories, sharedWith, warnings };
@@ -841,7 +843,7 @@ export class Db {
     this.sqlite.prepare('DELETE FROM studio_repositories WHERE repository_id = ?').run(repositoryId);
   }
 
-  // studios.json's "repositories" ([{ "name": "owner/name", "id": "123" }] per studio), synced at startup. The file is
+  // The old studios.json seed's "repositories" ([{ "name": "owner/name", "id": "123" }] per studio). The seed is
   // authoritative for the repositories it lists: each is assigned to its studio, and an assignment the file made
   // earlier and no longer lists is removed. Assignments made in the portal are never deleted, and a repository the
   // portal assigned to another studio stays there (the file's entry is skipped). Nothing here throws: every entry
@@ -870,8 +872,8 @@ export class Db {
             continue;
           }
           if (existing && existing.source === 'file' && existing.studio_id === studio.id && existing.repository === name) continue;
-          this.bindRepository({ repository_id: id, repository: name, studio_id: studio.id, created_by: 'studios.json', source: 'file' });
-          this.audit('studios.json', 'studio.repository.add', `${studio.slug}:${name}`, { repository_id: id, from: existing ? this.studioById(existing.studio_id)?.slug ?? null : null });
+          this.bindRepository({ repository_id: id, repository: name, studio_id: studio.id, created_by: 'studio-seed', source: 'file' });
+          this.audit('studio-seed', 'studio.repository.add', `${studio.slug}:${name}`, { repository_id: id, from: existing ? this.studioById(existing.studio_id)?.slug ?? null : null });
           out.bound.push(`${studio.slug}: ${name}`);
         } catch (err) {
           out.skipped.push(`${label}: ${(err as Error).message}`);
@@ -884,11 +886,11 @@ export class Db {
       for (const r of fromFile) {
         if (listed.has(r.repository_id)) continue;
         this.unbindRepository(r.repository_id);
-        this.audit('studios.json', 'studio.repository.remove', `${r.studio_slug}:${r.repository}`, { repository_id: r.repository_id });
+        this.audit('studio-seed', 'studio.repository.remove', `${r.studio_slug}:${r.repository}`, { repository_id: r.repository_id });
         out.removed.push(`${r.studio_slug}: ${r.repository}`);
       }
     } catch (err) {
-      out.skipped.push(`removing repositories studios.json no longer lists: ${(err as Error).message}`);
+      out.skipped.push(`removing repositories the seed no longer lists: ${(err as Error).message}`);
     }
     return out;
   }

@@ -7,8 +7,7 @@
 //   node scripts/remove-studio.ts vault --yes   by short name instead of id
 //
 // The studio must be empty: any CDN game (in any state) or site listing refuses the removal, with the counts.
-// A studio listed in studios.json is removed from the database but created again at the next startup, so its entry
-// has to go from the repository in the same change. The database comes from --db or $DB_PATH (default data/publisher.db).
+// The database comes from --db or $DB_PATH (default data/publisher.db).
 import { parseArgs } from 'node:util';
 import { Db, StudioNotFoundError, StudioNotEmptyError } from '../src/db.ts';
 

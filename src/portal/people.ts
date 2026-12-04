@@ -67,7 +67,7 @@ interface Helpers {
   githubRepository: GitHubRepositoryLookup;
 }
 
-const SOURCE_LABEL: Record<StudioSource, string> = { file: 'studios.json', import: 'Listing import', portal: 'Portal' };
+const SOURCE_LABEL: Record<StudioSource, string> = { file: 'Studio seed', import: 'Listing import', portal: 'Portal' };
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const MAX_NAME = 100;
 const errSlot = html`<span class="err" role="status" aria-live="polite"></span>`;
@@ -344,7 +344,7 @@ export function registerPeople(app: Hono, h: Helpers) {
       <td class="small">${githubCell(s)}</td>
       <td class="r num"><a href="/s/${s.slug}">${s.listings}</a></td><td class="r num">${s.cdn_games}</td>
       <td class="r num"><a href="/s/${s.slug}/members">${s.members}</a>${s.invited ? html` <span class="muted small">+${s.invited} invited</span>` : ''}</td></tr>`);
-    const body = html`${head('Studios', 'Every studio on Vault. Studios listed in studios.json get their name and GitHub organization from that file; the rest are managed here.')}
+    const body = html`${head('Studios', 'Every studio on Vault, managed here.')}
       <div class="tbl-wrap"><table><thead><tr><th>Studio</th><th>Website</th><th>GitHub</th><th class="r">Published Games</th><th class="r">CDN games</th><th class="r">Members</th></tr></thead><tbody>${rows}</tbody></table></div>
       ${editsContent ? html`<div class="card" style="margin-top:18px"><h2>New studio</h2><form data-api="/portal/api/vault/studios" data-then="reload">
           ${studioFields(null, true)}
@@ -355,13 +355,13 @@ export function registerPeople(app: Hono, h: Helpers) {
 
   // Single repositories assigned to a studio: they publish for it whatever organization owns them, so one
   // organization (VaultLearningGames) can hold several studios' games. vault.content.edit adds and removes them; the ones
-  // studios.json lists are read-only here.
+  // Rows imported from the old studios file keep a Studio seed label.
   const repositoriesCard = (s: Studio, editsContent: boolean) => {
     const api = `/portal/api/vault/studios/${s.slug}/repositories`;
     const rows = db.studioRepositories(s.id).map((r) => html`<tr>
       <td class="proj"><a href="https://github.com/${r.repository}" target="_blank" rel="noopener"><b>${r.repository}</b></a><span class="mono">repository id ${r.repository_id}</span></td>
-      <td class="small">${r.source === 'file' ? pill('brass', 'studios.json') : html`${who(r.created_by)} · ${r.created_at.slice(0, 10)}`}</td>
-      <td class="r">${editsContent && r.source === 'portal' ? html`<form data-api="${api}/remove" data-then="reload" data-confirm="Stop ${r.repository} publishing for ${s.name}? The games it already published stay with ${s.name}."><input type="hidden" name="id" value="${r.repository_id}"><button class="btn sm">Remove</button>${errSlot}</form>` : ''}</td></tr>`);
+      <td class="small">${r.source === 'file' ? pill('brass', 'Studio seed') : html`${who(r.created_by)} · ${r.created_at.slice(0, 10)}`}</td>
+      <td class="r">${editsContent ? html`<form data-api="${api}/remove" data-then="reload" data-confirm="Stop ${r.repository} publishing for ${s.name}? The games it already published stay with ${s.name}."><input type="hidden" name="id" value="${r.repository_id}"><button class="btn sm">Remove</button>${errSlot}</form>` : ''}</td></tr>`);
     return html`<div class="card" id="repositories"><h2>Repositories that publish for this studio</h2>
       <p class="small">A repository listed here publishes its test versions to ${s.name}, whatever GitHub organization it is in. ${studioGithubOrg(s) ? html`Every other repository in <b>${studioGithubOrg(s)}</b> publishes to ${s.name} too.` : html`${s.name} has no GitHub organization of its own, so only these repositories can publish to it.`}</p>
       <div class="tbl-wrap"><table><thead><tr><th>Repository</th><th>Added</th><th></th></tr></thead><tbody>${rows.length ? rows : html`<tr><td colspan="3" class="muted">None.</td></tr>`}</tbody></table></div>
@@ -369,7 +369,7 @@ export function registerPeople(app: Hono, h: Helpers) {
           <label class="field"><span class="lab">Repository</span><input name="repository" required maxlength="150" autocomplete="off" placeholder="VaultLearningGames/hosted-game"></label>
           <label class="field"><span class="lab">Repository id (private repositories)</span><input name="id" inputmode="numeric" pattern="[0-9]*" maxlength="19" autocomplete="off" placeholder="looked up on GitHub"></label>
           <button class="btn pri">Add</button>${errSlot}</form>
-        <p class="small muted">The portal looks up a public repository’s id on GitHub. It can’t see a private one, so type its id too: <span class="mono">gh api repos/OWNER/NAME --jq .id</span>. Repositories listed in <span class="mono">studios.json</span> are changed there.</p>` : ''}</div>`;
+        <p class="small muted">The portal looks up a public repository’s id on GitHub. It can’t see a private one, so type its id too: <span class="mono">gh api repos/OWNER/NAME --jq .id</span>.</p>` : ''}</div>`;
   };
 
   // Body: { repository: "owner/name", id?: "123" }. The id is GitHub's when GitHub shows the repository; a typed id
@@ -396,7 +396,7 @@ export function registerPeople(app: Hono, h: Helpers) {
     if (existing) {
       const other = db.studioById(existing.studio_id);
       if (existing.studio_id === s.id) fail(409, `${existing.repository} already publishes for ${s.name}.`);
-      fail(409, `${existing.repository} already publishes for ${other?.name ?? 'another studio'}${existing.source === 'file' ? ' (set in studios.json)' : ''}; remove it there first.`);
+      fail(409, `${existing.repository} already publishes for ${other?.name ?? 'another studio'}; remove it there first.`);
     }
     db.bindRepository({ repository_id: id, repository: name, studio_id: s.id, created_by: h.actor(u), source: 'portal' });
     db.audit(h.actor(u), 'studio.repository.add', `${s.slug}:${name}`, { repository_id: id, checked_with_github: !!found });
@@ -412,7 +412,6 @@ export function registerPeople(app: Hono, h: Helpers) {
     const id = repositoryIdOf((await jsonBody(c)).id);
     const r = id ? db.repositoryBinding(id) : undefined;
     if (!r || r.studio_id !== s.id) fail(404, `That repository doesn’t publish for ${s.name}.`);
-    if (r.source === 'file') fail(409, `${r.repository} is assigned to ${s.name} in studios.json; remove it there.`);
     db.unbindRepository(r.repository_id);
     db.audit(h.actor(u), 'studio.repository.remove', `${s.slug}:${r.repository}`, { repository_id: r.repository_id });
     return c.json({ ok: true });
@@ -424,19 +423,16 @@ export function registerPeople(app: Hono, h: Helpers) {
     const s = db.studioSummaries().find((x) => x.slug === c.req.param('slug'));
     if (!s) return h.denied(c, 'That studio doesn’t exist.', 404);
     const editsContent = h.vaultCan(u, 'vault.content.edit');
-    const fromFile = s.source === 'file';
     const body = html`${head(s.name, html`<span class="mono">${s.slug}</span> · ${s.listings} published games · ${s.cdn_games} CDN games · ${s.members} members${s.invited ? ` (+${s.invited} invited)` : ''}`,
       html`<a class="btn" href="/s/${s.slug}">Games</a> <a class="btn" href="/s/${s.slug}/members">Members</a>`, html`<a href="/vault/studios">Studios</a> / ${s.name}`)}
       <div class="grid g-main"><div class="grid" style="align-content:start">
         ${editsContent ? html`<div class="card"><h2>Edit</h2>
-          ${fromFile ? html`<p class="small">${pill('brass', 'studios.json')} This studio’s name and GitHub organization come from <span class="mono">studios.json</span> and are reset from it at every deploy; change them there. Its website can be changed here.</p>` : ''}
           <form data-api="/portal/api/vault/studios/${s.slug}" data-then="reload">
-            ${studioFields(s, false, fromFile)}
+            ${studioFields(s, false)}
             <p style="margin-top:14px"><button class="btn pri">Save</button> ${errSlot}</p></form></div>
           ${repositoriesCard(s, true)}
           ${editsContent ? html`<div class="card"><h2>Delete</h2>
             <p class="small">Only an empty studio can be deleted: its CDN games and site listings must be gone first. Its members go with it. Only the studio's own rows are removed, so nothing other studios or the publisher's repositories rely on changes.</p>
-            ${fromFile ? html`<p class="small">${pill('brass', 'studios.json')} This studio is listed in <span class="mono">studios.json</span>; remove that entry from the repository or it comes back at the next deploy.</p>` : ''}
             <form data-api="/portal/api/vault/studios/${s.slug}/delete" data-then="/vault/studios" data-confirm="${s.members + s.invited ? `Delete ${s.name} and remove its ${s.members + s.invited} member(s)?` : `Delete ${s.name}?`}"><button class="btn">Delete studio</button> ${errSlot}</form></div>` : ''}`
         : html`<div class="card"><table class="kv"><tbody><tr><th>Name</th><td>${s.name}</td></tr><tr><th>Website</th><td>${s.website || '—'}</td></tr><tr><th>GitHub</th><td>${githubCell(s)}</td></tr></tbody></table></div>
           ${repositoriesCard(s, false)}`}
@@ -484,7 +480,7 @@ export function registerPeople(app: Hono, h: Helpers) {
     return c.json({ ok: true, slug: s.slug });
   });
 
-  // Body: { name, website, github }. studios.json studios: only the website (the file sets the rest at every deploy).
+  // Body: { name, website, github }.
   app.post('/portal/api/vault/studios/:slug', async (c) => {
     const u = h.apiUser(c);
     if (!h.vaultCan(u, 'vault.content.edit')) fail(403, 'Only Vault staff who can edit game/studio content can edit studios.');
@@ -496,7 +492,6 @@ export function registerPeople(app: Hono, h: Helpers) {
     const github = githubOwnerOf(b.github);
     const changes: Record<string, { from: string | null; to: string | null }> = {};
     if (name !== s.name || github.toLowerCase() !== (studioGithubOrg(s) ?? '').toLowerCase()) {
-      if (s.source === 'file') fail(409, `${s.name}’s name and GitHub organization come from studios.json; change them there.`);
       if (name !== s.name && db.studios().some((x) => x.id !== s.id && x.name.toLowerCase() === name.toLowerCase())) fail(409, `There’s already a studio named ${name}.`);
       const owner = await ownerFor(github, s.slug, s);
       if (name !== s.name) changes.name = { from: s.name, to: name };

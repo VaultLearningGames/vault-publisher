@@ -67,7 +67,7 @@ this version reaches the `production` branch) shows its badges as not found.
 | `public/setup.js` | Upload builds page: workflow snippets, and reading and uploading a zip in the browser |
 | `src/{releases,storage,paths,config,forms,catalog,game-checks}.ts` | Domain logic |
 | `src/standards.ts` | A listing's Standards field: the one place its text is tokenized (one standard per hard return; commas are never separators) and rendered as plain, escaped HTML list items (`<ul class="vault-standards">`) |
-| `src/studios-file.ts` | `studios.json` at startup: studios and the repositories assigned to them |
+| `src/studios-file.ts` | The old `studios.json` seed applied to the database (setup and tests only; docs/json-to-sqlite.md) |
 | `src/portal/site-preview.ts`, `src/site-dir.ts` | Listing and blog previews: runs Hugo on a temporary copy of vault-site (found by `resolveSiteDir()`) with the previewed game or post in place, and returns its page |
 | `src/site-hosting.ts`, `scripts/site-hosting.ts` | The static hosting's `_headers`, `_redirects` and `robots.txt` for a site build (vault-site has its own copy, which its deploy uses) |
 | `scripts/site-check.ts` | Checks a served copy of the site against its build: every address, redirects, 404 page, headers, and each page's canonical address, title and structured data |

@@ -537,9 +537,10 @@ describe('admin task: remove-studios', () => {
     assert.equal((await studios('/v1/admin/studios', { studios: [{ slug: 'empty-a', name: 'Empty A' }, { slug: 'empty-b', name: 'Empty B' }, { slug: 'busy', name: 'Busy' }, { slug: 'staffed', name: 'Staffed' }] })).status, 200);
     assert.equal((await post('move', { slug: 'wake', studio: 'busy' })).status, 200);
     t.db.setMembership(t.db.studioBySlug('staffed')!.id, 'someone', 'viewer', 'test');
+    t.db.bindRepository({ repository_id: '777', repository: 'VaultLearningGames/hosted-x', studio_id: t.db.studioBySlug('fieldday')!.id, created_by: 'test', source: 'portal' });
     const exists = (...slugs: string[]) => slugs.map((s) => !!t.db.studioBySlug(s));
 
-    for (const blocked of ['busy', 'staffed', 'fieldday']) {
+    for (const blocked of ['busy', 'staffed', 'fieldday']) { // a game, a member, an assigned repository
       const r = await studios('/v1/admin/studios/remove', { slugs: ['empty-a', blocked] });
       assert.equal(r.status, 409, blocked);
     }

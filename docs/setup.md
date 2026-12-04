@@ -862,14 +862,11 @@ then `sqlite3 /tmp/prod.db "select name from sqlite_master where name = 'staging
   short name is fixed: it's in the studio's CDN addresses). Then add its first studio admin on its **Members** page or
   on **Vault → People**; studio admins add the rest of their people. People who haven't signed in yet show as
   *invited* and get access the first time they sign in with that GitHub account. Every change is in **Activity**.
-  `studios.json` still works, for example for a studio whose GitHub org publishes builds and should be set in code
-  (the numeric org id is `gh api orgs/NAME --jq .id`): it's synced at every startup and is authoritative for the
-  studios it lists (their name and organization can't be edited in the portal), but it never changes or deletes
-  studios it doesn't list; an entry whose slug is already another studio's is skipped with an error in the log.
-  A studio's website can also come from `studio-websites.json` (`{ "slug": "https://…" }`, linked from the site
-  wherever the studio is named as a game's maker, via `/v1/catalog`), applied at startup only to studios whose website
-  has never been set. After that the website is changed in the portal (the studio's **Members** page, for studio
-  admins and Vault admins, or **Vault → Studios**), and portal edits, including clearing it, always win over the file.
+  Studios and their websites live in the database only: the flat files that once seeded some of them
+  (`studios.json`, `studio-websites.json`) are gone and the portal is the one place that manages studios
+  ([docs/json-to-sqlite.md](json-to-sqlite.md)). A studio's website is linked from the site wherever the studio is
+  named as a game's maker, via `/v1/catalog`; it is set and cleared on the studio's **Members** page or under
+  **Vault → Studios**.
 - **One organization hosting several studios** (VaultLearningGames holds `hosted-*` repositories that belong to other
   studios): a GitHub organization can be registered to one studio only (`studios.github_owner_id` is unique; never
   give a second studio the same id, the service won't start). Assign the single repository to its studio instead.
@@ -880,13 +877,8 @@ then `sqlite3 /tmp/prod.db "select name from sqlite_master where name = 'staging
     Type `OWNER/NAME`; the portal looks the id up on GitHub. It can't see a private repository, so type its id as
     well. *Remove* stops the repository publishing for the studio (it falls back to its organization's studio, if
     any); games it already published stay with the studio. Changes are in **Activity**
-    (`studio.repository.add` / `studio.repository.remove`).
-  - **In `studios.json`:** `"repositories": [{ "name": "VaultLearningGames/hosted-shadowspect", "id": "412239602" }]`
-    on the studio's entry, synced at every startup. The file is authoritative for the repositories it lists (they
-    are read-only in the portal, and one it stops listing is unassigned at the next startup), it never deletes an
-    assignment made in the portal, and it never moves a repository the portal assigned to another studio. Any entry
-    it can't apply (a bad name or id, a repository listed twice, that conflict) is skipped with an error in the log:
-    startup carries on.
+    (`studio.repository.add` / `studio.repository.remove`). The repositories that came from the old `studios.json`
+    seed carry a *Studio seed* label and are managed here like any other.
 
   The repository's workflow is the usual one (README, *Set up a game*) with `VAULT_PUBLISHER_URL` set as a
   **repository** variable when it should differ from the organization's. A game Vault uploaded for the studio
@@ -897,9 +889,7 @@ then `sqlite3 /tmp/prod.db "select name from sqlite_master where name = 'staging
   state, refuses the removal with the counts (its members and repository assignments are removed with it; the
   removal is written to the audit log). The delete is scoped to the studio's own primary key and changes nothing by the studio's GitHub owner id, so
   a studio that shares an owner id with the publisher's organization removes without touching that organization's
-  publishing setup. A studio listed in `studios.json` comes back at the next startup unless its entry is removed from
-  the file, which is why the empty *Vault Learning Games* studio (the publisher's own organization) goes by removing
-  its `studios.json` entry and then deleting the row.
+  publishing setup.
 - **Admin tasks:** `admin-task.yml` (*Run workflow* → environment, task, args) runs a Vault-admin listing operation
   on that system's portal without a signed-in person: `list`, `import`, `migrate-images`, `move`, `update` (see
   [Admin tasks](../README.md#admin-tasks)). It needs only the environment's `PORTAL_URL` and the job's OIDC token,

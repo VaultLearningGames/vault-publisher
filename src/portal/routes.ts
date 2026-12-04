@@ -25,6 +25,7 @@ import { registerImageMigration } from './image-migration.ts';
 import { githubAccount, githubRepository, registerPeople, type GitHubAccountLookup, type GitHubRepositoryLookup } from './people.ts';
 import { buildOrigin, registerUploads } from './uploads.ts';
 import { registerBlogAdmin } from './blog-admin.ts';
+import { fetchProductionCatalog, importProductionContent } from './import-production.ts';
 import type { MonitorEnv } from '../url-monitor.ts';
 import { DeployStatusCache, deployBranch, siteDeployBranch, getScheduledDeploy, githubRunsFetcher, settleScheduled, withDeployEta, type DeployStatus, type RunsFetcher, type SettingsStore } from '../deploy-status.ts';
 import { formatDeployEta } from '../deploy-eta.ts';
@@ -140,7 +141,9 @@ function stagingBannerFor(baseUrl: string, syncHour = 9): Html | '' {
     <span>Staging is for testing layouts and the portal. Content is written on the production portal and flows down to staging
     (staging's content is replaced from production, and anything saved here is thrown away). Only code is promoted to production.
     Make real changes${prod ? html` on <a href="${prod}/">${new URL(prod).host}</a>` : ' on the production portal'}.</span>
-    <span class="env-sync" data-sync-at="${nextStagingSync(nowDate(), syncHour).toISOString()}" role="status"><span aria-hidden="true">⟳</span> Next sync from production (games, listings, blog, settings): <time datetime="${nextStagingSync(nowDate(), syncHour).toISOString()}">${String(syncHour).padStart(2, '0')}:00 UTC</time>, <b class="env-sync-left">daily</b>. Everything saved here is replaced then.</span></div>`;
+    <span class="env-sync" data-sync-at="${nextStagingSync(nowDate(), syncHour).toISOString()}" role="status"><span aria-hidden="true">⟳</span> Next sync from production (games, listings, blog, settings): <time datetime="${nextStagingSync(nowDate(), syncHour).toISOString()}">${String(syncHour).padStart(2, '0')}:00 UTC</time>, <b class="env-sync-left">daily</b>. Everything saved here is replaced then.</span>
+    <form data-api="/portal/api/import-production" data-then="reload" data-busy="Importing production content…" class="env-import">
+      <button class="btn sm" type="submit">Import Production Content</button><span class="err" role="status" aria-live="polite"></span></form></div>`;
 }
 // The deploy bar, under the staging banner on every page while a deploy of this system runs or one is scheduled by a
 // portal action (public/portal.js fills it in and polls DEPLOY_STATUS_PATH). Set by registerPortal: deployStatus is
@@ -868,6 +871,21 @@ export function registerPortal(app: Hono, deps: PortalDeps) {
     }
     return c.json({ ok: true, website });
   });
+
+  // Staging only: import production content (listings and featured games) from the production portal's
+  // public catalog. The button is shown on the staging banner; this is the endpoint it calls.
+  // Requires vault.content.edit (the same gate as releasing, withdrawing, and deleting games): a full
+  // overwrite-and-publish of every staging listing plus the featured list is a Vault-level operation.
+  const prodUrl = stagingProductionUrl(cfg.baseUrl);
+  if (prodUrl) {
+    app.post('/portal/api/import-production', async (c) => {
+      const u = apiUser(c);
+      if (!canRelease(u)) fail(403, 'Only Vault staff who can edit game/studio content can import production content.');
+      const catalog = await fetchProductionCatalog(`${prodUrl}/v1/catalog`, deps.fetch);
+      const summary = importProductionContent(db, catalog, actor(u));
+      return c.json({ ok: true, ...summary });
+    });
+  }
 
   registerListingPages(app, listingHelpers);
   registerFeaturedApi(app, listingHelpers);

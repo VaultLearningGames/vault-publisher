@@ -32,6 +32,12 @@ jobs:
   publish:
     name: Portal publish (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    # One run per environment at a time: a second run of the same branch would race the first's
+    # commit, and the site's own deploy (which this starts) is not safe to overlap.
+    # Staging and production are independent groups and run in parallel.
+    concurrency:
+      group: portal-publish-${{ matrix.environment }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

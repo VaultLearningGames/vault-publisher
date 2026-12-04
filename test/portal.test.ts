@@ -162,7 +162,7 @@ describe('the staging banner', () => {
       assert.match(page, /Next sync from production/);
       assert.match(page, /Content is written on the production portal and flows down to staging/);
       assert.match(page, /<a href="https:\/\/portal\.vaultlearninggames\.org\/">portal\.vaultlearninggames\.org<\/a>/);
-      assert.doesNotMatch(page.match(/<div class="env-banner"[^]*?<\/div>/)![0], /<button|data-close|dismiss/i, 'it can’t be dismissed');
+      assert.doesNotMatch(page.match(/<div class="env-banner"[^]*?<\/div>/)![0], /data-close|dismiss/i, 'it can’t be dismissed');
     }
   });
 

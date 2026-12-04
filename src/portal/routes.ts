@@ -141,7 +141,9 @@ function stagingBannerFor(baseUrl: string, syncHour = 9): Html | '' {
     <span>Staging is for testing layouts and the portal. Content is written on the production portal and flows down to staging
     (staging's content is replaced from production, and anything saved here is thrown away). Only code is promoted to production.
     Make real changes${prod ? html` on <a href="${prod}/">${new URL(prod).host}</a>` : ' on the production portal'}.</span>
-    <span class="env-sync" data-sync-at="${nextStagingSync(nowDate(), syncHour).toISOString()}" role="status"><span aria-hidden="true">⟳</span> Next sync from production (games, listings, blog, settings): <time datetime="${nextStagingSync(nowDate(), syncHour).toISOString()}">${String(syncHour).padStart(2, '0')}:00 UTC</time>, <b class="env-sync-left">daily</b>. Everything saved here is replaced then.</span></div>`;
+    <span class="env-sync" data-sync-at="${nextStagingSync(nowDate(), syncHour).toISOString()}" role="status"><span aria-hidden="true">⟳</span> Next sync from production (games, listings, blog, settings): <time datetime="${nextStagingSync(nowDate(), syncHour).toISOString()}">${String(syncHour).padStart(2, '0')}:00 UTC</time>, <b class="env-sync-left">daily</b>. Everything saved here is replaced then.</span>
+    <form data-api="/portal/api/import-production" data-then="reload" data-busy="Importing production content…" class="env-import">
+      <button class="btn sm" type="submit">Import Production Content</button><span class="err" role="status" aria-live="polite"></span></form></div>`;
 }
 // The deploy bar, under the staging banner on every page while a deploy of this system runs or one is scheduled by a
 // portal action (public/portal.js fills it in and polls DEPLOY_STATUS_PATH). Set by registerPortal: deployStatus is

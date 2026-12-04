@@ -331,6 +331,16 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS blog_slug_moves_post_status ON blog_slug_moves (post_id, status);
   `,
+  // v19: the analytics map's city points (src/analytics/cities.ts), from the former src/analytics/cities.json
+  // (GeoNames, CC BY 4.0, made by scripts/world-cities.ts). key is GA4's "<countryId>|<city>" through cityKey;
+  // x and y are the point on public/world-map.svg.
+  `
+  CREATE TABLE IF NOT EXISTS city_points (
+    key TEXT PRIMARY KEY,
+    x   REAL NOT NULL,
+    y   REAL NOT NULL
+  );
+  `,
 ];
 
 export interface Listing {
@@ -1400,6 +1410,40 @@ export class Db {
       : this.sqlite.prepare('SELECT * FROM site_checks WHERE id = ?').get(id)) as Record<string, unknown> | undefined;
     if (!r) return undefined;
     return { ...this.siteCheckRow(r), run: JSON.parse(r.run_json as string) as SiteCheckRun };
+  }
+
+  // ---------- city points (the analytics map) ----------
+  // Every city point as { key: [x, y] } (key: cityKey of src/analytics/cities.ts), read from the city_points table
+  // (v19). Loaded once per process: the map asks for a point per place per page load, and the table is static.
+  private cityPointsCache: Record<string, [number, number]> | null = null;
+  cityPoints(): Record<string, [number, number]> {
+    if (this.cityPointsCache === null) {
+      const out: Record<string, [number, number]> = {};
+      for (const r of this.sqlite.prepare('SELECT key, x, y FROM city_points').all()) {
+        const { key, x, y } = r as { key: string; x: number; y: number };
+        out[key] = [x, y];
+      }
+      this.cityPointsCache = out;
+    }
+    return this.cityPointsCache;
+  }
+
+  // Replaces the table's contents with the given points (idempotent: the same points twice change nothing).
+  // Returns the number of points stored. Used by scripts/world-cities.ts and scripts/import-city-points.ts.
+  setCityPoints(points: Record<string, [number, number]>): number {
+    const keys = Object.keys(points);
+    this.sqlite.exec('BEGIN');
+    try {
+      this.sqlite.prepare('DELETE FROM city_points').run();
+      const put = this.sqlite.prepare('INSERT INTO city_points (key, x, y) VALUES (?, ?, ?)');
+      for (const k of keys) put.run(k, points[k][0], points[k][1]);
+      this.cityPointsCache = null;
+      this.sqlite.exec('COMMIT');
+    } catch (err) {
+      this.sqlite.exec('ROLLBACK');
+      throw err;
+    }
+    return keys.length;
   }
 
   audit(actor: string, action: string, target: string, detail?: unknown) {

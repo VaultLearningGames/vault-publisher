@@ -76,6 +76,9 @@ export interface ImportSummary {
 // Map a production catalog game entry back to the listing's stored fields. The catalog is a projection of
 // ListingFields (catalogEntry in listings.ts); the reverse mapping loses cdn_path (folded into play.url) and
 // the raw fit string (split into an array), which is acceptable for a staging preview copy.
+// When the catalog reports play_source 'cdn', we keep it as 'url' with the resolved CDN URL: the catalog's
+// play.url already resolves cdn_path, and a staging listing with play_source 'cdn' but an empty cdn_path and
+// no linked game would not render a working play link (catalogGame needs a linked game with a current release).
 export function fieldsFromCatalog(g: CatalogGame): ListingFields {
   const base = { ...EMPTY_LISTING };
   return {
@@ -105,7 +108,7 @@ export function fieldsFromCatalog(g: CatalogGame): ListingFields {
     theme: g.theme,
     hero_background: g.hero_background,
     logo_image: g.logo_image,
-    play_source: g.play.source,
+    play_source: 'url',
     play_url: g.play.url,
     embed: g.play.embed,
     fit: g.play.fit ? g.play.fit.join(',') : '',

@@ -552,8 +552,9 @@ describe('import production content (staging only)', () => {
       },
       fetch: fetchFn,
     });
-    // Sign in
+    // Sign in and grant Vault permissions (the vaultAdmins bootstrap only fires on OAuth callback)
     const u = stagingDb.upsertUser({ github_id: 'id-boss', login: 'boss', name: null, avatar_url: null });
+    stagingDb.setVaultPermissions('boss', VAULT_PERMISSIONS, 'test');
     const cookie = `vault_session=${signSession(u.id, SECRET)}`;
     const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'vault-portal', 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 200);
@@ -562,6 +563,30 @@ describe('import production content (staging only)', () => {
     assert.equal(body.listingsCreated, 1);
     assert.ok(stagingDb.listing('wake'));
     assert.ok(stagingDb.listing('wake')!.published);
+  });
+
+  test('staging portal: non-privileged user gets 403', async () => {
+    const stagingDb = new Db(':memory:');
+    stagingDb.syncStudios([{ slug: 'fieldday', name: 'Field Day Lab', github_owner: 'fielddaylab', github_owner_id: '1881825' }]);
+    const stagingApp = createApp({
+      db: stagingDb, staging: new FakeStorage(), production: new FakeStorage(), verifier,
+      stagingPublicUrl: 'https://stg.test', prodPublicUrl: 'https://prod.test',
+      adminRepository: 'VaultLearningGames/vault-publisher', adminEnvironment: 'production',
+      previewRetentionDays: 90, taskInvokerEmail: 'x@y',
+      portal: {
+        baseUrl: 'https://portal-staging.test', sessionSecret: SECRET, vaultAdmins: ['boss'],
+        oauth: { authorizeUrl: () => 'https://github.test/', exchange: async (code: string) => ({ github_id: `id-${code}`, login: code, name: null, avatar_url: null }) },
+      },
+    });
+    // A signed-in studio member with no Vault permissions
+    const u = stagingDb.upsertUser({ github_id: 'id-vera', login: 'vera', name: null, avatar_url: null });
+    stagingDb.setVaultRole(u.id, 'none');
+    stagingDb.setMembership(stagingDb.studioBySlug('fieldday')!.id, 'vera', 'viewer', 'test');
+    const cookie = `vault_session=${signSession(u.id, SECRET)}`;
+    const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'vault-portal', 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 403);
+    const body = (await r.json()) as any;
+    assert.match(body.error, /Vault staff who can edit game\/studio content/);
   });
 
   test('staging portal: fetch failure returns an error', async () => {
@@ -580,6 +605,7 @@ describe('import production content (staging only)', () => {
       fetch: fetchFn,
     });
     const u = stagingDb.upsertUser({ github_id: 'id-boss', login: 'boss', name: null, avatar_url: null });
+    stagingDb.setVaultPermissions('boss', VAULT_PERMISSIONS, 'test');
     const cookie = `vault_session=${signSession(u.id, SECRET)}`;
     const r = await stagingApp.request('/portal/api/import-production', { method: 'POST', headers: { Cookie: cookie, 'X-Requested-With': 'vault-portal', 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 500);

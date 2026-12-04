@@ -44,12 +44,14 @@ describe('fieldsFromCatalog', () => {
     assert.equal(f.theme, 'light');
   });
 
-  test('maps CDN play source', () => {
+  test('maps CDN play source to url with the resolved CDN address', () => {
     const g = game('aqualab', 'Field Day Lab', {
       play: { url: 'https://cdn.test/fieldday/aqualab/', source: 'cdn', release: 'v1.0', embed: true, fit: null, min_width: null, min_height: null },
     });
     const f = fieldsFromCatalog(g);
-    assert.equal(f.play_source, 'cdn');
+    // play_source becomes 'url': the catalog gives the resolved address, not the cdn_path, and a listing
+    // with play_source 'cdn' needs a linked CDN game (which an import does not create).
+    assert.equal(f.play_source, 'url');
     assert.equal(f.play_url, 'https://cdn.test/fieldday/aqualab/');
   });
 });
@@ -141,22 +143,49 @@ describe('importProductionContent', () => {
     assert.ok(db.listing('valid'));
   });
 
-  test('rolls back on error', () => {
+  test('writes an audit row on success', () => {
     setup();
-    // A catalog that will cause an error partway through:
-    // First game is valid, second has a duplicate slug that already exists with a different studio
-    // Actually, let us cause an error by having the commit fail. We will use a catalog where
-    // the studio creation fails (duplicate github_owner_id).
-    const cat = catalog([
-      game('wake', 'Field Day Lab'),
-      // This will create a studio with github_owner_id 'vault:fieldday' which conflicts
-      game('other', 'Field Day Lab', { studio: { slug: 'fieldday2', name: 'X', url: null } }),
-    ]);
-    // Actually this won't fail because the studio slugs are different. Let me just test
-    // that a normal import works and the audit log is written.
-    const summary = importProductionContent(db, cat, 'test:user');
-    assert.equal(summary.listingsCreated, 2);
+    const cat = catalog([game('wake', 'Field Day Lab'), game('aqualab', 'Field Day Lab')]);
+    importProductionContent(db, cat, 'test:user');
     const audit = db.recentAudit(10);
     assert.ok(audit.some((a) => a.action === 'staging.import_production'));
+  });
+
+  test('rolls back on mid-transaction failure: nothing is written and the error propagates', () => {
+    setup();
+    const cat = catalog([
+      game('wake', 'Field Day Lab', { title: 'Wake' }),
+      game('aqualab', 'Field Day Lab', { title: 'Aqualab' }),
+    ]);
+    // Force publishListing to throw on the second call (the second game).
+    const original = db.publishListing.bind(db);
+    let calls = 0;
+    db.publishListing = (id: number, by: string) => {
+      calls++;
+      if (calls === 2) throw new Error('simulated failure');
+      return original(id, by);
+    };
+    assert.throws(() => importProductionContent(db, cat, 'test:user'), /simulated failure/);
+    // The transaction was rolled back: neither listing exists, not even the first.
+    assert.equal(db.listing('wake'), undefined);
+    assert.equal(db.listing('aqualab'), undefined);
+  });
+
+  test('imported CDN listing is usable (play_source url with resolved address)', () => {
+    setup();
+    const cat = catalog([
+      game('aqualab', 'Field Day Lab', {
+        play: { url: 'https://cdn.test/fieldday/aqualab/', source: 'cdn', release: 'v1.0', embed: true, fit: null, min_width: null, min_height: null },
+      }),
+    ]);
+    importProductionContent(db, cat, 'test:user');
+    const l = db.listing('aqualab')!;
+    // play_source is 'url': the listing doesn't reference a CDN game (the import doesn't link them), so
+    // it must not claim play_source 'cdn' — that would need a linked game with a release to render a play link.
+    assert.equal(l.draft.play_source, 'url');
+    assert.equal(l.draft.play_url, 'https://cdn.test/fieldday/aqualab/');
+    // The listing is published and readable.
+    assert.ok(l.published);
+    assert.equal(l.published!.play_url, 'https://cdn.test/fieldday/aqualab/');
   });
 });

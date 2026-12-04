@@ -874,10 +874,13 @@ export function registerPortal(app: Hono, deps: PortalDeps) {
 
   // Staging only: import production content (listings and featured games) from the production portal's
   // public catalog. The button is shown on the staging banner; this is the endpoint it calls.
+  // Requires vault.content.edit (the same gate as releasing, withdrawing, and deleting games): a full
+  // overwrite-and-publish of every staging listing plus the featured list is a Vault-level operation.
   const prodUrl = stagingProductionUrl(cfg.baseUrl);
   if (prodUrl) {
     app.post('/portal/api/import-production', async (c) => {
       const u = apiUser(c);
+      if (!canRelease(u)) fail(403, 'Only Vault staff who can edit game/studio content can import production content.');
       const catalog = await fetchProductionCatalog(`${prodUrl}/v1/catalog`, deps.fetch);
       const summary = importProductionContent(db, catalog, actor(u));
       return c.json({ ok: true, ...summary });

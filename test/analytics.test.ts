@@ -8,11 +8,22 @@ import {
   trafficSeriesRequest, type GaRequest, type GaResponse,
 } from '../src/analytics/reports.ts';
 import { loadLegacy, pagePaths, type Legacy } from '../src/analytics/pages.ts';
+import { cityKey } from '../src/analytics/cities.ts';
 import { parseGaPropertyId } from '../src/config.ts';
+import { Db } from '../src/db.ts';
 import { EMPTY_LISTING } from '../src/listings.ts';
 import { chart, datePicker, delta, duration, placesMap, playsNote, realtimeBody, view } from '../src/portal/analytics.ts';
 import { fakeGa } from '../scripts/fake-ga.ts';
 import { portalHarness } from './portal-harness.ts';
+
+// The map's city points, as the service reads them: from the city_points table of a SQLite database.
+const cityDb = new Db(':memory:');
+cityDb.setCityPoints({
+  [cityKey('US', 'Madison')]: [251.7, 116.4],
+  [cityKey('US', 'Chicago')]: [296.0, 121.9],
+  [cityKey('DE', 'Cologne')]: [519.3, 94.6],
+});
+const CITY_POINTS = cityDb.cityPoints();
 
 const TODAY = '2026-10-03';
 const res = (dims: string[], mets: string[], rows: [string[], number[]][]): GaResponse => ({
@@ -363,7 +374,7 @@ describe('the Google Analytics client', () => {
     assert.ok(ov.series.value.plays!.current.every((v) => v === null));
     assert.ok(ov.topPages?.ok && ov.topPages.value.map((g) => g.slug).sort().join() === 'bloom,wake');
     assert.equal(log.length, 7);   // the six, then top pages because no game had plays
-    const opts = { timeZone: 'America/Chicago', staff: true, realtimeUrl: '/rt', assets: { css: '', js: '', land: '' }, titleOf: (slug: string) => ({ title: slug.toUpperCase(), href: null }) };
+    const opts = { timeZone: 'America/Chicago', staff: true, realtimeUrl: '/rt', assets: { css: '', js: '', land: '' }, titleOf: (slug: string) => ({ title: slug.toUpperCase(), href: null }), points: CITY_POINTS };
     const page = String(view(ov, { places: { ok: true, value: [] }, visitors: null, who: 'players' }, { ...opts, scope: {}, base: '/vault/analytics' }));
     assert.match(page, /<h2>Plays and users<\/h2>/, 'no blog reads: the view wasn’t given them');
     assert.match(page, /<p class="ga-warn" role="note"><b>Plays weren’t counted before Oct 4, 2026<\/b>/);
@@ -433,7 +444,7 @@ describe('the Google Analytics client', () => {
     const rt = await new Analytics({ transport: t }).realtime({});
     assert.equal(rt.who, 'visitors');
     assert.ok(rt.places.ok && rt.places.value[0].users === 3);
-    const body = String(realtimeBody(rt, { staff: false, land: '/land.svg', game: false }));
+    const body = String(realtimeBody(rt, { staff: false, land: '/land.svg', game: false, points: CITY_POINTS }));
     assert.match(body, /<b>4<\/b> people on the site in the last 30 minutes/);
     assert.match(body, /<th class="r">On the site<\/th>/);
     assert.doesNotMatch(body, /couldn’t answer|playing a game/);
@@ -442,7 +453,7 @@ describe('the Google Analytics client', () => {
     registered = true;
     const now = await new Analytics({ transport: t }).realtime({});
     assert.ok(now.who === 'visitors' && now.places.ok && now.places.value[0].users === 3);
-    assert.match(String(realtimeBody(now, { staff: false, land: '/land.svg', game: false })), /<b>4<\/b> people on the site in the last 30 minutes\.\s*<span class="muted">1 playing a game\.<\/span>/);
+    assert.match(String(realtimeBody(now, { staff: false, land: '/land.svg', game: false, points: CITY_POINTS })), /<b>4<\/b> people on the site in the last 30 minutes\.\s*<span class="muted">1 playing a game\.<\/span>/);
     const g = await new Analytics({ transport: t }).realtime({ game: 'wake' });
     assert.ok(g.who === 'players' && g.places.ok && g.places.value[0].users === 1);
   });
@@ -453,7 +464,7 @@ describe('the Google Analytics client', () => {
       { countryId: 'US', country: 'United States', city: 'Chicago', users: 1 },
       { countryId: 'DE', country: 'Germany', city: 'Cologne', users: 2 },
       { countryId: 'FR', country: 'France', city: 'Nowheresville', users: 1 },
-    ], '/land.svg', 'People on the site'));
+    ], '/land.svg', 'People on the site', CITY_POINTS));
     assert.equal(svg.match(/<circle /g)?.length, 4);
     assert.match(svg, /<circle cx="251.7" cy="116.4" r="12.0"[^>]*><title>Madison, United States: 4 on the site<\/title>/);
     assert.match(svg, /cx="519.3" cy="94.6"[^>]*><title>Cologne, Germany: 2/);

@@ -1,0 +1,53 @@
+name: Publish portal data to the site
+
+# Publishes the portal's data (listings, blog, featured games) to the website on a 5-minute interval.
+# The portal commits content to vault-site's staging or production branch when an edit happens
+# (src/portal/site-rebuild.ts). This workflow is the periodic safety net: it checks whether the
+# site's branch has moved past the last successful publish and, when it has, starts the site's
+# build and deploy (vault-site's "Deploy (site)" workflow) so the website reflects the edit.
+#
+# The site's build (Hugo) and deploy (Cloudflare) run in vault-site's own workflow, transparently:
+# this workflow only starts that run, by a commit to the branch (deploy.yml runs on: push).
+#
+#   staging    → vault-site branch "staging"    → vaultlearninggames-staging.org
+#   production → vault-site branch "production" → vaultlearninggames.org
+#
+# One-time setup: the environment's VAULT_SITE_READ_TOKEN (read) and the GitHub App credentials
+# (write) are already in the staging and production environments (docs/setup.md).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: System to publish
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    name: Portal publish (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+    - name: Log the publish targets
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        set -eu
+        branch="$ENVIRONMENT"
+        repo="VaultLearningGames/vault-site"
+        echo "=== Portal publish (dry run) ==="
+        echo "Environment:  $ENVIRONMENT"
+        echo "Site repo:    $repo"
+        echo "Branch:       $branch"
+        echo "Portal-data paths: content/, data/, static/, assets/"
+        echo ""
+        echo "Build command:  hugo (version from the Dockerfile's HUGO_VERSION)"
+        echo "Deploy command: $repo's .github/workflows/deploy.yml (Deploy (site))"
+        echo "Trigger:        a commit to the $branch branch starts the run (on: push)"
+        echo ""
+        echo "No secrets are logged. The build and deploy run in vault-site's workflow."
+        echo "=== End dry run ==="

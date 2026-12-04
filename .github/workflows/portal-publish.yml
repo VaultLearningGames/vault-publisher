@@ -95,6 +95,9 @@ jobs:
       run: |
         set -eu
         branch="$ENVIRONMENT"
+        # Each run targets exactly one branch: staging or production, never both.
+        case "$branch" in staging|production) ;; *) echo "::error::unexpected branch '$branch'"; exit 1 ;; esac
+        echo "Deploying $REPO branch $branch → $([ "$branch" = staging ] && echo 'vaultlearninggames-staging.org' || echo 'vaultlearninggames.org')"
 
         # Build the publish command: a same-tree commit to the branch starts Deploy (site) (on: push).
         # The site's own workflow then runs hugo and the Cloudflare deploy — this step only starts it.

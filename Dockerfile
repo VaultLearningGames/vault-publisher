@@ -46,7 +46,7 @@ COPY src ./src
 COPY public ./public
 # The website's source, for previews (src/site-dir.ts finds it through SITE_DIR).
 COPY --from=site /vault-site /app/vault-site
-COPY studios.json studio-websites.json litestream.yml docker-entrypoint.sh ./
+COPY litestream.yml docker-entrypoint.sh ./
 
 EXPOSE 8080
 ENTRYPOINT ["./docker-entrypoint.sh"]

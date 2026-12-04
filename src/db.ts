@@ -191,12 +191,13 @@ const MIGRATIONS = [
   );
   `,
   // v9: each studio's own website, published in /v1/catalog so the site can link a game's maker to it.
-  // NULL: never set (studio-websites.json may fill it in); '': cleared in the portal (the file leaves it alone).
+  // NULL: never set (the studio-websites import may fill it in); '': cleared in the portal (the import leaves it alone).
   `
   ALTER TABLE studios ADD COLUMN website TEXT;
   `,
-  // v10: how each studio was created: 'file' (studios.json, which stays authoritative for the studios it lists),
-  // 'import' (the site listing import) or 'portal' (a Vault admin). NULL: from before v10 and not in studios.json.
+  // v10: how each studio was created: 'file' (the old studios.json seed, now migrated into the database —
+  // docs/json-to-sqlite.md), 'import' (the site listing import) or 'portal' (a Vault admin).
+  // NULL: from before v10 and not in the seed.
   `
   ALTER TABLE studios ADD COLUMN source TEXT;
   UPDATE studios SET source = 'import' WHERE slug IN (SELECT target FROM audit_log WHERE action = 'studio.create');
@@ -225,7 +226,7 @@ const MIGRATIONS = [
   // (VaultLearningGames hosts other studios' games). A repository listed here publishes for that studio whatever
   // its owner; every other repository still goes by its owner (studios.github_owner_id). repository_id is GitHub's
   // numeric repository id (it survives renames); repository is "owner/name", for display only.
-  // source: 'file' (studios.json, which stays authoritative for the repositories it lists) or 'portal' (a Vault admin).
+  // source: 'file' (from the old studios.json seed) or 'portal' (a Vault admin).
   `
   CREATE TABLE studio_repositories (
     repository_id TEXT PRIMARY KEY,
@@ -331,6 +332,16 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS blog_slug_moves_post_status ON blog_slug_moves (post_id, status);
   `,
+  // v19: the analytics map's city points (src/analytics/cities.ts), from the former src/analytics/cities.json
+  // (GeoNames, CC BY 4.0, made by scripts/world-cities.ts). key is GA4's "<countryId>|<city>" through cityKey;
+  // x and y are the point on public/world-map.svg.
+  `
+  CREATE TABLE IF NOT EXISTS city_points (
+    key TEXT PRIMARY KEY,
+    x   REAL NOT NULL,
+    y   REAL NOT NULL
+  );
+  `,
 ];
 
 export interface Listing {
@@ -379,7 +390,7 @@ export interface StudioRepository {
   created_by: string;
   source: 'file' | 'portal';
 }
-// studios.json: one studio's "repositories" entries.
+// The old studios.json seed: one studio's "repositories" entries.
 export interface StudioRepositoriesFile { slug: string; repositories?: unknown }
 export interface RepositorySyncResult { bound: string[]; removed: string[]; skipped: string[] }
 // "owner/name" as GitHub writes it, and GitHub's numeric repository id as text.
@@ -424,7 +435,7 @@ export interface StudioSummary extends Studio {
 }
 
 const MAX_WEBSITE = 300;
-// A studio website as typed in the portal or studio-websites.json: an absolute http(s) URL, trimmed. Empty means
+// A studio website as typed in the portal or in the studio-websites import: an absolute http(s) URL, trimmed. Empty means
 // "no website" (null). Throws with a message for the person typing it.
 export function studioWebsite(v: unknown): string | null {
   const s = typeof v === 'string' ? v.trim() : '';
@@ -679,8 +690,9 @@ export class Db {
     }
   }
 
-  // studios.json is the source of truth for the studios it lists (which GitHub orgs may publish). A studio is identified
-  // by its GitHub owner id, so changing its slug in studios.json renames it in place (its games stay attached). Studios
+  // The old studios.json seed, applied to the database (setup and tests only): authoritative for the studios it lists
+  // while it is applied. A studio is identified by its GitHub owner id, so changing a seed entry's slug renames it in
+  // place (its games stay attached). Studios
   // that only get content through Vault have no GitHub org; they use a placeholder id like "vault:ucalgary" that can
   // never match a real (numeric) GitHub id. Studios the file doesn't list (created in the portal or by the listing
   // import) are never changed or deleted; an entry whose slug is already another studio's is skipped and returned.
@@ -724,7 +736,7 @@ export class Db {
     if (sharedWith.length)
       warnings.push(`GitHub owner id ${studio.github_owner_id} is also registered to ${sharedWith.map((s) => s.name).join(', ')}; only this studio's own rows are removed.`);
     if (studio.source === 'file')
-      warnings.push('This studio is listed in studios.json; it is created again at the next startup unless that entry is removed.');
+      warnings.push('This studio came from the old studios seed (studios.json); its entry is gone from the repository, so it is not created again.');
     this.sqlite.exec('BEGIN');
     try {
       const games = Number((this.sqlite.prepare('SELECT COUNT(*) AS n FROM games WHERE studio_id = ?').get(id) as { n: number }).n);
@@ -733,7 +745,7 @@ export class Db {
       const memberships = this.memberships(id);
       const repositories = this.studioRepositories(id);
       if (repositories.some((r) => r.source === 'file'))
-        warnings.push('studios.json assigns repositories to this studio; they stop publishing for it until the studio is created again.');
+        warnings.push('repositories from the old studios seed publish for this studio; they stop publishing for it until it is created again.');
       if (opts.dryRun) {
         this.sqlite.exec('ROLLBACK');
         return { dryRun: true, studio, memberships, repositories, sharedWith, warnings };
@@ -764,14 +776,15 @@ export class Db {
       FROM studios s ORDER BY s.name COLLATE NOCASE`).all() as unknown as StudioSummary[];
   }
 
-  // Set (or clear, with null) a studio's website from the portal. Cleared is stored as '' so studio-websites.json
-  // doesn't fill it in again.
+  // Set (or clear, with null) a studio's website from the portal. Cleared is stored as '' so the studio-websites
+  // import doesn't fill it in again.
   setStudioWebsite(studioId: number, website: string | null) {
     this.sqlite.prepare('UPDATE studios SET website = ? WHERE id = ?').run(website ?? '', studioId);
   }
 
-  // studio-websites.json ({ "slug": "https://…" }): fills in websites for studios that exist and have never had one
-  // set, so edits in the portal always win. Returns the slugs it set and the entries it skipped as invalid.
+  // A { "slug": "https://…" } map (studio-websites.json, imported into the database by
+  // scripts/import-studio-websites.ts): fills in websites for studios that exist and have never had one set, so
+  // edits in the portal always win. Returns the slugs it set and the entries it skipped as invalid.
   seedStudioWebsites(websites: Record<string, unknown>): { set: string[]; invalid: string[] } {
     const out = { set: [] as string[], invalid: [] as string[] };
     const update = this.sqlite.prepare('UPDATE studios SET website = ? WHERE slug = ? AND website IS NULL');
@@ -830,7 +843,7 @@ export class Db {
     this.sqlite.prepare('DELETE FROM studio_repositories WHERE repository_id = ?').run(repositoryId);
   }
 
-  // studios.json's "repositories" ([{ "name": "owner/name", "id": "123" }] per studio), synced at startup. The file is
+  // The old studios.json seed's "repositories" ([{ "name": "owner/name", "id": "123" }] per studio). The seed is
   // authoritative for the repositories it lists: each is assigned to its studio, and an assignment the file made
   // earlier and no longer lists is removed. Assignments made in the portal are never deleted, and a repository the
   // portal assigned to another studio stays there (the file's entry is skipped). Nothing here throws: every entry
@@ -859,8 +872,8 @@ export class Db {
             continue;
           }
           if (existing && existing.source === 'file' && existing.studio_id === studio.id && existing.repository === name) continue;
-          this.bindRepository({ repository_id: id, repository: name, studio_id: studio.id, created_by: 'studios.json', source: 'file' });
-          this.audit('studios.json', 'studio.repository.add', `${studio.slug}:${name}`, { repository_id: id, from: existing ? this.studioById(existing.studio_id)?.slug ?? null : null });
+          this.bindRepository({ repository_id: id, repository: name, studio_id: studio.id, created_by: 'studio-seed', source: 'file' });
+          this.audit('studio-seed', 'studio.repository.add', `${studio.slug}:${name}`, { repository_id: id, from: existing ? this.studioById(existing.studio_id)?.slug ?? null : null });
           out.bound.push(`${studio.slug}: ${name}`);
         } catch (err) {
           out.skipped.push(`${label}: ${(err as Error).message}`);
@@ -873,11 +886,11 @@ export class Db {
       for (const r of fromFile) {
         if (listed.has(r.repository_id)) continue;
         this.unbindRepository(r.repository_id);
-        this.audit('studios.json', 'studio.repository.remove', `${r.studio_slug}:${r.repository}`, { repository_id: r.repository_id });
+        this.audit('studio-seed', 'studio.repository.remove', `${r.studio_slug}:${r.repository}`, { repository_id: r.repository_id });
         out.removed.push(`${r.studio_slug}: ${r.repository}`);
       }
     } catch (err) {
-      out.skipped.push(`removing repositories studios.json no longer lists: ${(err as Error).message}`);
+      out.skipped.push(`removing repositories the seed no longer lists: ${(err as Error).message}`);
     }
     return out;
   }
@@ -1400,6 +1413,40 @@ export class Db {
       : this.sqlite.prepare('SELECT * FROM site_checks WHERE id = ?').get(id)) as Record<string, unknown> | undefined;
     if (!r) return undefined;
     return { ...this.siteCheckRow(r), run: JSON.parse(r.run_json as string) as SiteCheckRun };
+  }
+
+  // ---------- city points (the analytics map) ----------
+  // Every city point as { key: [x, y] } (key: cityKey of src/analytics/cities.ts), read from the city_points table
+  // (v19). Loaded once per process: the map asks for a point per place per page load, and the table is static.
+  private cityPointsCache: Record<string, [number, number]> | null = null;
+  cityPoints(): Record<string, [number, number]> {
+    if (this.cityPointsCache === null) {
+      const out: Record<string, [number, number]> = {};
+      for (const r of this.sqlite.prepare('SELECT key, x, y FROM city_points').all()) {
+        const { key, x, y } = r as { key: string; x: number; y: number };
+        out[key] = [x, y];
+      }
+      this.cityPointsCache = out;
+    }
+    return this.cityPointsCache;
+  }
+
+  // Replaces the table's contents with the given points (idempotent: the same points twice change nothing).
+  // Returns the number of points stored. Used by scripts/world-cities.ts and scripts/import-city-points.ts.
+  setCityPoints(points: Record<string, [number, number]>): number {
+    const keys = Object.keys(points);
+    this.sqlite.exec('BEGIN');
+    try {
+      this.sqlite.prepare('DELETE FROM city_points').run();
+      const put = this.sqlite.prepare('INSERT INTO city_points (key, x, y) VALUES (?, ?, ?)');
+      for (const k of keys) put.run(k, points[k][0], points[k][1]);
+      this.cityPointsCache = null;
+      this.sqlite.exec('COMMIT');
+    } catch (err) {
+      this.sqlite.exec('ROLLBACK');
+      throw err;
+    }
+    return keys.length;
   }
 
   audit(actor: string, action: string, target: string, detail?: unknown) {

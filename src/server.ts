@@ -1,5 +1,4 @@
 import { serve } from '@hono/node-server';
-import { existsSync, readFileSync } from 'node:fs';
 import { createApp } from './app.ts';
 import { createVerifier } from './auth.ts';
 import { loadConfig } from './config.ts';
@@ -8,7 +7,6 @@ import { clearInheritedCardText } from './clear-inherited-card-text.ts';
 import { relayoutReleases } from './releases.ts';
 import { createR2Storage } from './storage.ts';
 import { googleSheets } from './forms.ts';
-import { syncStudiosFile } from './studios-file.ts';
 import { Analytics } from './analytics/ga.ts';
 import { buildCatalog } from './catalog.ts';
 import { clearPreviewTemp, hugoRunner, SitePreviewer } from './portal/site-preview.ts';
@@ -19,15 +17,9 @@ const db = new Db(config.dbPath);
 // Card text that only copies the title / short description is cleared (it is inherited); every boot, as staging's
 // daily re-seed brings production's back. A no-op once clean (clear-inherited-card-text.ts).
 clearInheritedCardText(db);
-// studios.json is authoritative for the studios it lists and the repositories it assigns to them; studios created
-// and repositories assigned in the portal are left alone. Conflicts are logged and skipped.
-syncStudiosFile(db, JSON.parse(readFileSync(config.studiosFile, 'utf8')));
-// Websites for studios that have never had one; the portal is where they're changed after that.
-if (existsSync(config.studioWebsitesFile)) {
-  const seeded = db.seedStudioWebsites(JSON.parse(readFileSync(config.studioWebsitesFile, 'utf8')));
-  if (seeded.set.length) console.log(`studio websites: set ${seeded.set.join(', ')}`);
-  if (seeded.invalid.length) console.error(`studio websites: skipped invalid entries for ${seeded.invalid.join(', ')}`);
-}
+// Studios, their repository assignments and their websites all live in the database: the two flat files that
+// seeded some of them are gone (docs/json-to-sqlite.md), so nothing is read from disk at startup. The portal is
+// where studios and repository assignments are managed.
 
 const production =
   config.prodAccessKeyId && config.prodSecretAccessKey

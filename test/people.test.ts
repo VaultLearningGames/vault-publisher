@@ -1,4 +1,4 @@
-// Studios and people: who can add studios and studio members, invitations, and studios.json vs. portal studios.
+// Studios and people: who can add studios and studio members, invitations, and seeded vs. portal studios.
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.ts';
@@ -304,7 +304,7 @@ describe('Vault Studios page', () => {
     assert.match(page, /University of Calgary/);
     assert.match(page, /New studio/);
     assert.match(page, /\+1 invited/);
-    assert.match(page, /studios\.json/);
+    assert.match(page, /Every studio on Vault/);
     assert.match(await (await p.contentEditor.get('/vault/studios')).text(), /New studio/);
     for (const who of [p.blogEditor, p.userMaintainer]) {
       assert.doesNotMatch(await (await who.get('/vault/studios')).text(), /New studio/);
@@ -392,18 +392,17 @@ describe('Vault Studios page', () => {
     assert.equal((await boss.post('/portal/api/vault/studios/nope', { name: 'x', website: '', github: '' })).status, 404);
   });
 
-  test('a studios.json studio: only its website can be changed in the portal', async () => {
+  test('a studio from the old seed: everything can be changed in the portal now', async () => {
     const boss = as('boss', 'admin');
     const page = await (await boss.get('/vault/studios/fieldday')).text();
-    assert.match(page, /change them there/);
-    assert.equal((await boss.post('/portal/api/vault/studios/fieldday', { name: 'Renamed', website: '', github: 'fielddaylab' })).status, 409);
-    assert.equal((await boss.post('/portal/api/vault/studios/fieldday', { name: 'Field Day Lab', website: 'https://fielddaylab.wisc.edu/', github: 'fielddaylab' })).status, 200);
+    assert.match(page, /Studio seed/);
+    assert.equal((await boss.post('/portal/api/vault/studios/fieldday', { name: 'Field Day Lab (UW)', website: 'https://fielddaylab.wisc.edu/', github: 'fielddaylab' })).status, 200);
     assert.equal(db.studioBySlug('fieldday')!.website, 'https://fielddaylab.wisc.edu/');
-    assert.equal(db.studioBySlug('fieldday')!.name, 'Field Day Lab');
+    assert.equal(db.studioBySlug('fieldday')!.name, 'Field Day Lab (UW)');
   });
 });
 
-describe('studios.json at startup', () => {
+describe('the studios seed', () => {
   test('never changes or deletes studios it doesn’t list, and skips an entry whose slug a portal studio has', async () => {
     const boss = as('boss', 'admin');
     await boss.post('/portal/api/vault/studios', { name: 'Learning Games Lab', slug: 'lgl', website: 'https://lgl.example/', github: 'learninggameslab' });

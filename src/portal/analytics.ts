@@ -125,7 +125,7 @@ export function chart(s: Series, sel: Selection): Html {
 }
 
 // ---------- the map ----------
-export function placesMap(places: Place[], landUrl: string, what: 'Plays' | 'People on the site' = 'Plays'): Html {
+export function placesMap(places: Place[], landUrl: string, what: 'Plays' | 'People on the site', points: Record<string, [number, number]>): Html {
   const verb = what === 'Plays' ? 'playing' : 'on the site';
   // A dot per city (at its country's point when the city isn't known); places on the same point share a dot.
   const dots = new Map<string, { x: number; y: number; users: number; names: string[] }>();
@@ -134,7 +134,7 @@ export function placesMap(places: Place[], landUrl: string, what: 'Plays' | 'Peo
     const c = byCountry.get(p.countryId) ?? { users: 0, name: p.country };
     c.users += p.users;
     byCountry.set(p.countryId, c);
-    const pt = cityPoint(p.countryId, p.city) ?? COUNTRY_POINTS[p.countryId];
+    const pt = cityPoint(points, p.countryId, p.city) ?? COUNTRY_POINTS[p.countryId];
     if (!pt) continue;
     const key = `${pt[0]},${pt[1]}`;
     const d = dots.get(key) ?? { x: pt[0], y: pt[1], users: 0, names: [] };
@@ -181,6 +181,7 @@ export interface GameTitle { title: string; href: string | null; studio?: { name
 // blog: the site view's blog (Vault staff only): its stats (the top posts' table comes from them), each post's
 // title by slug and its share clicks; moreUrl: where Load more asks for the next top posts (none, no link).
 interface ViewOpts { timeZone: string; scope: Scope; staff: boolean; base: string; realtimeUrl: string; topUrl?: string; assets: Assets; titleOf(slug: string): GameTitle
+  points: Record<string, [number, number]>   // the map's city points (Db.cityPoints)
   readsError?: AnalyticsError | null;   // the site view's blog reads couldn't be read (the chart draws without them)
   blog?: { stats: Result<BlogStats>; titles: Map<string, string>; shares?: Result<ShareStats> | null; moreUrl?: string; siteUrl?: string | null } | null
   acquisition?: Result<AcquisitionStats> | null   // plays by where the visitor came from (its own card, under the top lists)
@@ -219,7 +220,7 @@ export function datePicker(base: string, sel: Selection): Html {
 
 const kpi = (label: string, value: string, d: Html, title = '') => html`<div class="kpi" ${title ? raw(`title="${title.replace(/"/g, '&quot;')}"`) : ''}><div class="v">${value}</div><div class="l">${label}</div>${d}</div>`;
 
-export function realtimeBody(rt: Realtime, o: { staff: boolean; land: string; game: boolean }): Html {
+export function realtimeBody(rt: Realtime, o: { staff: boolean; land: string; game: boolean; points: Record<string, [number, number]> }): Html {
   if (!rt.places.ok) return problem(rt.places.error, o.staff, rt.places.error.kind === 'setup' ? 'it can’t tell which game people are playing (the user dimension vault_game)' : rt.who === 'visitors' ? 'realtime users' : 'realtime plays');
   const places = rt.places.value;
   const total = places.reduce((s, p) => s + p.users, 0);
@@ -230,7 +231,7 @@ export function realtimeBody(rt: Realtime, o: { staff: boolean; land: string; ga
       ${rt.playing?.ok ? html` <span class="muted">${num(rt.playing.value)} playing a game.</span>` : ''}`
     : html`${total ? html`<b>${num(total)}</b> ${total === 1 ? 'person' : 'people'} playing${o.game ? ' this game' : ''} in the last 30 minutes.` : html`<span class="muted">No one has played${o.game ? ' this game' : ''} in the last 30 minutes.</span>`}
       ${rt.visitors?.ok ? html` <span class="muted">${num(rt.visitors.value)} on the site.</span>` : ''}`;
-  return html`${placesMap(places, o.land, visitors ? 'People on the site' : 'Plays')}
+  return html`${placesMap(places, o.land, visitors ? 'People on the site' : 'Plays', o.points)}
     <p class="small">${summary}</p>
     ${rows.length ? html`<div class="tbl-wrap"><table class="ga-places"><thead><tr><th>Where</th><th class="r">${visitors ? 'On the site' : 'Playing'}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}`;
 }
@@ -455,7 +456,7 @@ export function view(ov: Overview, rt: Realtime, o: ViewOpts): Html {
   const blog = kind === 'site' && o.blog && o.staff ? blogCard(o.blog.stats, o.blog.titles, o.blog.shares ?? null, o.blog.moreUrl, o.blog.siteUrl) : '';
 
   const realtime = html`<div class="card ga-rt"><h2><span class="live-dot">${kind === 'site' ? 'On the site now' : 'Playing now'}</span><small>last 30 minutes · updates every minute</small></h2>
-    <div data-realtime="${o.realtimeUrl}">${realtimeBody(rt, { staff: o.staff, land: o.assets.land, game: !!o.scope.game })}</div></div>`;
+    <div data-realtime="${o.realtimeUrl}">${realtimeBody(rt, { staff: o.staff, land: o.assets.land, game: !!o.scope.game, points: o.points })}</div></div>`;
 
   let top: Html | string = '';
   const tg = topGames(ov, o.scope);
@@ -560,7 +561,7 @@ export function registerAnalytics(app: Hono, h: ListingHelpers, analytics: Analy
     // Load more: the same scope and range as the page.
     const tq = new URLSearchParams(Object.entries({ studio: scope.studio, ...q }).filter((e): e is [string, string] => e[1] !== undefined));
     const bq = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => e[1] !== undefined));
-    return view(charted, rt, { timeZone: analytics.timeZone, scope, staff: h.isStaff(u), base, realtimeUrl: `/portal/analytics/realtime${rtq}`,
+    return view(charted, rt, { timeZone: analytics.timeZone, scope, staff: h.isStaff(u), base, realtimeUrl: `/portal/analytics/realtime${rtq}`, points: db.cityPoints(),
       topUrl: scope.game ? undefined : `/portal/analytics/top-games${tq.size ? `?${tq}` : ''}`, assets, titleOf: titleOf(u, !scope.game && !scope.studio),
       blog: blog && { ...blog, moreUrl: `/portal/analytics/top-posts${bq.size ? `?${bq}` : ''}`, siteUrl: h.deps.siteUrl ?? null },
       readsError: ov.reads && !ov.reads.ok ? ov.reads.error : null,
@@ -602,7 +603,7 @@ export function registerAnalytics(app: Hono, h: ListingHelpers, analytics: Analy
       scope = studioScope(s).scope;
     } else if (!h.isStaff(u)) return c.text('Only Vault staff can see this.', 403);
     const rt = await analytics.realtime(scope);
-    return c.html(realtimeBody(rt, { staff: h.isStaff(u), land: assets.land, game: !!slug }).toString(), 200, { 'Cache-Control': 'no-store' });
+    return c.html(realtimeBody(rt, { staff: h.isStaff(u), land: assets.land, game: !!slug, points: db.cityPoints() }).toString(), 200, { 'Cache-Control': 'no-store' });
   });
 
   // The live panel's figures, for the page's script to refresh every minute: ?studio= (else the site, Vault staff

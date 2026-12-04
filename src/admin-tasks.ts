@@ -274,7 +274,6 @@ export function registerAdminTasks(app: Hono, deps: AppDeps, admin: (c: Context)
       if (name !== undefined && (!name || name.length > 100)) fail(400, `${slug}: the name must be 1 to 100 characters.`);
       if (!existing && !name) fail(400, `${slug}: a new studio needs a name.`);
       if (name && all.some((x) => x.slug !== slug && x.name.toLowerCase() === name.toLowerCase())) fail(409, `There’s already a studio named ${name}.`);
-      if (existing && name && name !== existing.name && existing.source === 'file') fail(409, `${existing.name}’s name comes from studios.json; change it there.`);
       let website: string | null | undefined;
       if (raw.website !== undefined) { try { website = studioWebsite(raw.website); } catch (err) { fail(400, `${slug}: ${(err as Error).message}`); } }
       return { slug, existing, name, website };
@@ -303,7 +302,7 @@ export function registerAdminTasks(app: Hono, deps: AppDeps, admin: (c: Context)
 
   // Delete studios that are completely empty, as Vault → Studios → Delete does, but stricter: besides CDN games
   // (which carry the builds and releases) and site listings, a studio with members, invitations or repositories
-  // assigned to it, or one that studios.json defines, is refused. Each studio is checked (a dry run of the removal)
+  // assigned to it is refused. Each studio is checked (a dry run of the removal)
   // before any is removed, so a refusal removes nothing.
   app.post('/v1/admin/studios/remove', async (c) => {
     const id = await admin(c);
@@ -315,7 +314,6 @@ export function registerAdminTasks(app: Hono, deps: AppDeps, admin: (c: Context)
     const checked = unique.map((slug) => {
       const s = db.studioBySlug(slug);
       if (!s) fail(404, `There’s no studio ${slug}.`);
-      if (s.source === 'file') fail(409, `${s.name} is defined in studios.json; remove it there.`);
       try {
         const r = db.removeStudio(s.id, { dryRun: true, actor: actorOf(id) });
         if (r.memberships.length) fail(409, `${s.name} has ${r.memberships.length} member(s) or invitation(s): ${r.memberships.map((m) => m.github_login).join(', ')}.`);

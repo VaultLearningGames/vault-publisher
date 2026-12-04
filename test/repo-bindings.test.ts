@@ -1,8 +1,8 @@
 // A single repository assigned to a studio (studio_repositories): one GitHub organization holding several studios'
-// games. Publishing with a bound repository, studios.json's "repositories" at startup, and the portal's page and API.
+// games. Publishing with a bound repository, the studios seed's "repositories", and the portal's page and API.
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/app.ts';
@@ -205,7 +205,7 @@ describe('which studio a repository publishes for', () => {
   });
 });
 
-describe('studios.json repositories at startup', () => {
+describe('the studios seed repositories', () => {
   const bindings = () => (db.sqlite.prepare('SELECT repository_id, repository, studio_id, source FROM studio_repositories ORDER BY repository_id').all() as any[])
     .map((r) => `${r.repository_id} ${r.repository} ${db.studioById(r.studio_id)!.slug} ${r.source}`);
 
@@ -220,11 +220,10 @@ describe('studios.json repositories at startup', () => {
     assert.equal(audits('studio.repository.add').length, adds);
   });
 
-  test('the repository’s studios.json is the one that ships: both hosted games are in it', () => {
-    const shipped = JSON.parse(readFileSync(new URL('../studios.json', import.meta.url), 'utf8')) as StudiosFileEntry[];
+  test('a fresh database from the seed: both hosted games are assigned, nothing is skipped', () => {
     const fresh = new Db(':memory:');
     const errors: string[] = [];
-    const out = syncStudiosFile(fresh, shipped, { log() {}, error: (m) => errors.push(m) });
+    const out = syncStudiosFile(fresh, FILE, { log() {}, error: (m) => errors.push(m) });
     assert.deepEqual(errors, []);
     assert.deepEqual(out.repositories.skipped, []);
     assert.equal(fresh.studioByRepositoryId('412239602')?.slug, 'mit-education-arcade');
@@ -298,13 +297,12 @@ describe('studios.json repositories at startup', () => {
       old.sqlite.exec('DROP TABLE site_checks; DROP TABLE url_monitors; DROP TABLE studio_repositories; PRAGMA user_version = 11;'); // (v16, v15, v14)
       old.sqlite.close();
 
-      const shipped = JSON.parse(readFileSync(new URL('../studios.json', import.meta.url), 'utf8')) as StudiosFileEntry[];
       const errors: string[] = [];
       const log = { log() {}, error: (m: string) => errors.push(m) };
       for (let boot = 0; boot < 2; boot++) {       // the migration start, then an ordinary restart
         const started = new Db(path);
-        syncStudiosFile(started, shipped, log);
-        assert.equal((started.sqlite.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 18); // v14 studio_repositories, v15 url_monitors, v16 site_checks
+        syncStudiosFile(started, FILE, log);
+        assert.equal((started.sqlite.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 19); // v14 studio_repositories, v15 url_monitors, v16 site_checks, v19 city_points
         assert.equal(started.studioByOwnerId(ORG)!.slug, 'vault');
         assert.equal(started.studioBySlug('mit-education-arcade')!.github_owner_id, 'vault:mit-education-arcade');
         assert.equal(started.studioBySlug('ucalgary')!.github_owner_id, 'vault:ucalgary');
@@ -356,7 +354,7 @@ describe('the Vault studio page: repositories that publish for this studio', () 
     };
   }
 
-  test('Vault staff see the list; only those who edit game/studio content get the forms; studios.json ones are read-only', async () => {
+  test('Vault staff see the list; only those who edit game/studio content get the forms; every row is removable', async () => {
     const p = everyone();
     db.bindRepository({ repository_id: '555', repository: 'VaultLearningGames/Public-Game', studio_id: studio('ucalgary').id, created_by: 'user:boss', source: 'portal' });
     const page = await (await p.vaultAdmin.get('/vault/studios/ucalgary')).text();
@@ -364,9 +362,9 @@ describe('the Vault studio page: repositories that publish for this studio', () 
     assert.match(page, /VaultLearningGames\/hosted-transformation-quest/);
     assert.match(page, /repository id 679805874/);
     assert.match(page, new RegExp(`data-api="${api}"`));
-    assert.equal(page.split(`data-api="${api}/remove"`).length - 1, 1);         // only the portal's one can be removed
+    assert.equal(page.split(`data-api="${api}/remove"`).length - 1, 2);         // seeded rows are managed here now too
     assert.match(page, /name="id" value="555"/);
-    assert.doesNotMatch(page, /name="id" value="679805874"/);
+    assert.match(page, /name="id" value="679805874"/);
     assert.match(await (await p.releaseManager.get('/vault/studios/ucalgary')).text(), new RegExp(`data-api="${api}"`));
     const other = await (await p.otherStaff.get('/vault/studios/ucalgary')).text();
     assert.match(other, /VaultLearningGames\/hosted-transformation-quest/);
@@ -428,7 +426,7 @@ describe('the Vault studio page: repositories that publish for this studio', () 
     const boss = as('boss', 'admin');
     const taken = await boss.post('/portal/api/vault/studios/vault/repositories', { repository: TQ.name });
     assert.equal(taken.status, 409);
-    assert.match(((await taken.json()) as any).error, /already publishes for University of Calgary \(set in studios\.json\)/);
+    assert.match(((await taken.json()) as any).error, /already publishes for University of Calgary/);
     assert.equal((await boss.post(api, { repository: TQ.name })).status, 409);
     assert.equal(db.studioByRepositoryId(TQ.id)!.slug, 'ucalgary');
     for (const body of [{}, { repository: 'no-slash' }, { repository: 'a/b/c' }, { repository: 'a/b', id: 'abc' }, { repository: 'a/b', id: '-1' }, { repository: '../x', id: '1' }]) {
@@ -437,15 +435,13 @@ describe('the Vault studio page: repositories that publish for this studio', () 
     assert.equal((await boss.post('/portal/api/vault/studios/nope/repositories', { repository: 'a/b', id: '1' })).status, 404);
   });
 
-  test('removing: only this studio’s portal assignments; studios.json ones are changed in the file; audited', async () => {
+  test('removing: only this studio’s assignments, seeded rows included; audited', async () => {
     const boss = as('boss', 'admin');
     await boss.post(api, { repository: 'VaultLearningGames/public-game' });
     assert.equal((await boss.post('/portal/api/vault/studios/vault/repositories/remove', { id: '555' })).status, 404);   // another studio's
     assert.equal((await boss.post(`${api}/remove`, { id: '999999' })).status, 404);
-    const fromFile = await boss.post(`${api}/remove`, { id: TQ.id });
-    assert.equal(fromFile.status, 409);
-    assert.match(((await fromFile.json()) as any).error, /studios\.json/);
-    assert.ok(db.repositoryBinding(TQ.id));
+    assert.equal((await boss.post(`${api}/remove`, { id: TQ.id })).status, 200); // the seed's row, too
+    assert.equal(db.repositoryBinding(TQ.id), undefined);
     assert.equal((await boss.post(`${api}/remove`, { id: '555' })).status, 200);
     assert.equal(db.repositoryBinding('555'), undefined);
     assert.equal(audits('studio.repository.remove').filter((x) => x.target === 'ucalgary:VaultLearningGames/Public-Game' && x.actor === 'user:boss').length, 1);

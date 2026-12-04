@@ -29,31 +29,50 @@ permissions:
   contents: read
 
 jobs:
-  dry-run:
-    name: Portal publish (${{ inputs.environment || 'scheduled' }})
+  publish:
+    name: Portal publish (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(github.event_name == 'schedule' && '["staging","production"]' || format('["{0}"]', inputs.environment)) }}
+    environment: ${{ matrix.environment }}
     steps:
-    - name: Log the publish targets
+    - name: Check whether the site is already up to date
       env:
-        TRIGGER: ${{ github.event_name }}
-        ENVIRONMENT: ${{ inputs.environment || '' }}
+        ENVIRONMENT: ${{ matrix.environment }}
+        REPO: VaultLearningGames/vault-site
+        TOKEN: ${{ secrets.VAULT_SITE_READ_TOKEN }}
+        API: https://api.github.com
       run: |
         set -eu
-        repo="VaultLearningGames/vault-site"
-        echo "=== Portal publish (dry run) ==="
-        echo "Trigger:      $TRIGGER"
-        if [ -n "$ENVIRONMENT" ]; then
-          echo "Environment:  $ENVIRONMENT"
-          echo "Branch:       $ENVIRONMENT"
-        else
-          echo "Environment:  (scheduled: staging and production)"
-          echo "Branch:       staging, production"
-        fi
+        branch="$ENVIRONMENT"
+        echo "=== Portal publish ($ENVIRONMENT) ==="
+        echo "Branch: $branch"
         echo "Portal-data paths: content/, data/, static/, assets/"
-        echo ""
-        echo "Build command:  hugo (version from the Dockerfile's HUGO_VERSION)"
-        echo "Deploy command: $repo's .github/workflows/deploy.yml (Deploy (site))"
-        echo "Trigger:        a commit to the branch starts the run (on: push)"
-        echo ""
-        echo "No secrets are logged. The build and deploy run in vault-site's workflow."
-        echo "=== End dry run ==="
+
+        # The token is a secret; mask it so it never appears in the log.
+        [ -n "$TOKEN" ] || { echo "::notice title=No token::VAULT_SITE_READ_TOKEN is not set; skipping the up-to-date check."; exit 0; }
+        echo "::add-mask::$TOKEN"
+
+        # Current tip of the branch.
+        head_sha=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/branches/$branch" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).commit.sha))")
+        echo "Branch tip: $head_sha"
+
+        # The last successful "Deploy (site)" run on this branch.
+        wf_id=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/actions/workflows?per_page=100" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const w=JSON.parse(d).workflows||[];console.log(w.find(x=>x.name==='Deploy (site)')?.id??'')})")
+        if [ -z "$wf_id" ]; then
+          echo "No 'Deploy (site)' workflow found in $REPO; proceeding to publish."
+          exit 0
+        fi
+        last_sha=$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+          "$API/repos/$REPO/actions/workflows/$wf_id/runs?branch=$branch&status=completed&conclusion=success&per_page=1" \
+          | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const r=(JSON.parse(d).workflow_runs||[])[0];console.log(r?.head_sha??'')})")
+
+        if [ "$head_sha" = "$last_sha" ]; then
+          echo "Branch tip matches the last successful publish ($head_sha). Nothing to do."
+          exit 0
+        fi
+        echo "Branch tip ($head_sha) differs from the last successful publish (${last_sha:-none}). Proceeding to build."

@@ -191,7 +191,7 @@ const MIGRATIONS = [
   );
   `,
   // v9: each studio's own website, published in /v1/catalog so the site can link a game's maker to it.
-  // NULL: never set (studio-websites.json may fill it in); '': cleared in the portal (the file leaves it alone).
+  // NULL: never set (the studio-websites import may fill it in); '': cleared in the portal (the import leaves it alone).
   `
   ALTER TABLE studios ADD COLUMN website TEXT;
   `,
@@ -434,7 +434,7 @@ export interface StudioSummary extends Studio {
 }
 
 const MAX_WEBSITE = 300;
-// A studio website as typed in the portal or studio-websites.json: an absolute http(s) URL, trimmed. Empty means
+// A studio website as typed in the portal or in the studio-websites import: an absolute http(s) URL, trimmed. Empty means
 // "no website" (null). Throws with a message for the person typing it.
 export function studioWebsite(v: unknown): string | null {
   const s = typeof v === 'string' ? v.trim() : '';
@@ -774,14 +774,15 @@ export class Db {
       FROM studios s ORDER BY s.name COLLATE NOCASE`).all() as unknown as StudioSummary[];
   }
 
-  // Set (or clear, with null) a studio's website from the portal. Cleared is stored as '' so studio-websites.json
-  // doesn't fill it in again.
+  // Set (or clear, with null) a studio's website from the portal. Cleared is stored as '' so the studio-websites
+  // import doesn't fill it in again.
   setStudioWebsite(studioId: number, website: string | null) {
     this.sqlite.prepare('UPDATE studios SET website = ? WHERE id = ?').run(website ?? '', studioId);
   }
 
-  // studio-websites.json ({ "slug": "https://…" }): fills in websites for studios that exist and have never had one
-  // set, so edits in the portal always win. Returns the slugs it set and the entries it skipped as invalid.
+  // A { "slug": "https://…" } map (studio-websites.json, imported into the database by
+  // scripts/import-studio-websites.ts): fills in websites for studios that exist and have never had one set, so
+  // edits in the portal always win. Returns the slugs it set and the entries it skipped as invalid.
   seedStudioWebsites(websites: Record<string, unknown>): { set: string[]; invalid: string[] } {
     const out = { set: [] as string[], invalid: [] as string[] };
     const update = this.sqlite.prepare('UPDATE studios SET website = ? WHERE slug = ? AND website IS NULL');

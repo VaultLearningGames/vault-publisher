@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createApp } from './app.ts';
 import { createVerifier } from './auth.ts';
 import { loadConfig } from './config.ts';
@@ -22,12 +22,8 @@ clearInheritedCardText(db);
 // studios.json is authoritative for the studios it lists and the repositories it assigns to them; studios created
 // and repositories assigned in the portal are left alone. Conflicts are logged and skipped.
 syncStudiosFile(db, JSON.parse(readFileSync(config.studiosFile, 'utf8')));
-// Websites for studios that have never had one; the portal is where they're changed after that.
-if (existsSync(config.studioWebsitesFile)) {
-  const seeded = db.seedStudioWebsites(JSON.parse(readFileSync(config.studioWebsitesFile, 'utf8')));
-  if (seeded.set.length) console.log(`studio websites: set ${seeded.set.join(', ')}`);
-  if (seeded.invalid.length) console.error(`studio websites: skipped invalid entries for ${seeded.invalid.join(', ')}`);
-}
+// A studio's website lives in the database (studios.website): seeded once from studio-websites.json by
+// scripts/import-studio-websites.ts, and changed in the portal after that.
 
 const production =
   config.prodAccessKeyId && config.prodSecretAccessKey

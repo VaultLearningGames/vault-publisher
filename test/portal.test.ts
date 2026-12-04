@@ -472,7 +472,7 @@ describe('studio website', () => {
     assert.match(await (await as('boss', 'admin').get('/s/fieldday/members')).text(), /data-api="\/portal\/api\/s\/fieldday\/website"/);
   });
 
-  test('studio-websites.json fills in websites never set, and never overrides the portal', async () => {
+  test('the studio-websites seed fills in websites never set, and never overrides the portal', async () => {
     const r = db.seedStudioWebsites({ fieldday: 'https://fielddaylab.wisc.edu/', ucalgary: 'javascript:x', nosuch: 'https://x.test/' });
     assert.deepEqual(r, { set: ['fieldday'], invalid: ['ucalgary'] });
     assert.equal(website(), 'https://fielddaylab.wisc.edu/');

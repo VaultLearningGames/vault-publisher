@@ -15,6 +15,8 @@ name: Publish portal data to the site
 # One-time setup: the environment's VAULT_SITE_READ_TOKEN (read) and the GitHub App credentials
 # (write) are already in the staging and production environments (docs/setup.md).
 on:
+  schedule:
+    - cron: '*/5 * * * *'   # every five minutes
   workflow_dispatch:
     inputs:
       environment:
@@ -28,26 +30,30 @@ permissions:
 
 jobs:
   dry-run:
-    name: Portal publish (${{ inputs.environment }})
+    name: Portal publish (${{ inputs.environment || 'scheduled' }})
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     steps:
     - name: Log the publish targets
       env:
-        ENVIRONMENT: ${{ inputs.environment }}
+        TRIGGER: ${{ github.event_name }}
+        ENVIRONMENT: ${{ inputs.environment || '' }}
       run: |
         set -eu
-        branch="$ENVIRONMENT"
         repo="VaultLearningGames/vault-site"
         echo "=== Portal publish (dry run) ==="
-        echo "Environment:  $ENVIRONMENT"
-        echo "Site repo:    $repo"
-        echo "Branch:       $branch"
+        echo "Trigger:      $TRIGGER"
+        if [ -n "$ENVIRONMENT" ]; then
+          echo "Environment:  $ENVIRONMENT"
+          echo "Branch:       $ENVIRONMENT"
+        else
+          echo "Environment:  (scheduled: staging and production)"
+          echo "Branch:       staging, production"
+        fi
         echo "Portal-data paths: content/, data/, static/, assets/"
         echo ""
         echo "Build command:  hugo (version from the Dockerfile's HUGO_VERSION)"
         echo "Deploy command: $repo's .github/workflows/deploy.yml (Deploy (site))"
-        echo "Trigger:        a commit to the $branch branch starts the run (on: push)"
+        echo "Trigger:        a commit to the branch starts the run (on: push)"
         echo ""
         echo "No secrets are logged. The build and deploy run in vault-site's workflow."
         echo "=== End dry run ==="

@@ -1,0 +1,4 @@
+slug,title,short description,about,made by,grades,subjects,topics,play url,embed
+my-game,My Game Title,A short description of the game.,A longer about text.,Field Day Lab,"Grades 5-8, Grades 9-12","Science, Math",Physics,https://example.com/my-game/,yes
+alpha,Alpha Game,Short about alpha.,Longer about text for alpha.,Lab A,Grades 5-8,Science,Math,https://example.com/alpha/,yes
+beta,Beta Game,Short about beta.,Longer about text for beta.,Lab B,Grades 9-12,Math,Physics,https://example.com/beta/,no

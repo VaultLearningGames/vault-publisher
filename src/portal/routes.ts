@@ -26,6 +26,7 @@ import { githubAccount, githubRepository, registerPeople, type GitHubAccountLook
 import { buildOrigin, registerUploads } from './uploads.ts';
 import { registerBlogAdmin } from './blog-admin.ts';
 import { fetchProductionCatalog, importProductionContent } from './import-production.ts';
+import { registerBulkUpload } from '../bulk-upload/routes.ts';
 import type { MonitorEnv } from '../url-monitor.ts';
 import { DeployStatusCache, deployBranch, siteDeployBranch, getScheduledDeploy, githubRunsFetcher, settleScheduled, withDeployEta, type DeployStatus, type RunsFetcher, type SettingsStore } from '../deploy-status.ts';
 import { formatDeployEta } from '../deploy-eta.ts';
@@ -474,7 +475,23 @@ export function registerPortal(app: Hono, deps: PortalDeps) {
           <label class="field"><span class="lab">Title</span><input name="title" required autocomplete="off"></label>
           <label class="field"><span class="lab">Page address</span><input name="slug" required pattern="[a-z0-9][a-z0-9-]*" autocomplete="off" placeholder="my-game"></label>
           <button class="btn pri">Add</button><span class="err" role="status" aria-live="polite"></span></form>
-          <p class="small muted">It is hosted at its web address until it has a release on the Vault CDN.</p></div>` : ''}`;
+          <p class="small muted">It is hosted at its web address until it has a release on the Vault CDN.</p>
+          <p style="margin-top:12px"><button type="button" class="btn" data-open="bulk-upload">Bulk upload from a spreadsheet</button></p></div>` : ''}
+      ${LP.canEdit(u, s) ? html`<dialog id="bulk-upload" class="dlg bulk-upload" data-studio="${s.slug}">
+          <h2>Bulk upload games</h2>
+          <p class="small">Upload a spreadsheet exported from Google Sheets (an .xlsx or CSV file) to create new game listings for ${s.name}.
+          <a href="/portal/api/bulk-upload/template" download>Download the template</a>.</p>
+          <div class="field"><span class="lab">Spreadsheet file</span>
+            <input type="file" id="bulk-upload-file" accept=".csv,.xlsx" aria-label="Spreadsheet file to upload">
+          </div>
+          <div id="bulk-upload-results" role="status" aria-live="polite"></div>
+          <div class="dlg-foot">
+            <span class="err" role="status" aria-live="polite"></span>
+            <button type="button" class="btn" data-close>Cancel</button>
+            <button type="button" class="btn" id="bulk-upload-dry-run" disabled>Check</button>
+            <button type="button" class="btn pri" id="bulk-upload-create" disabled>Create</button>
+          </div>
+        </dialog>` : ''}`;
     return page(c, s.name, body, { studio: s, active: 'studio' });
   });
 
@@ -895,5 +912,6 @@ export function registerPortal(app: Hono, deps: PortalDeps) {
   registerListingMakers(app, listingHelpers);
   registerImageMigration(app, listingHelpers);
   registerBlogAdmin(app, listingHelpers);
+  registerBulkUpload(app, listingHelpers);
   registerPeople(app, { ...listingHelpers, canManageMembers, vaultAdmins: cfg.vaultAdmins, githubAccount: cfg.githubAccount ?? githubAccount, githubRepository: cfg.githubRepository ?? githubRepository });
 }

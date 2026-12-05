@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { parseCityPoints } from './analytics/cities.ts';
 import type { RefType } from './paths.ts';
 import { listingFieldsOf, type ListingFields } from './listings.ts';
 import type { GameCheck, GameCheckRun } from './game-checks.ts';
@@ -332,9 +333,11 @@ const MIGRATIONS = [
   );
   CREATE INDEX IF NOT EXISTS blog_slug_moves_post_status ON blog_slug_moves (post_id, status);
   `,
-  // v19: the analytics map's city points (src/analytics/cities.ts), from the former src/analytics/cities.json
-  // (GeoNames, CC BY 4.0, made by scripts/world-cities.ts). key is GA4's "<countryId>|<city>" through cityKey;
-  // x and y are the point on public/world-map.svg.
+  // v19: the analytics map's city points (src/analytics/cities.ts). key is GA4's "<countryId>|<city>" through
+  // cityKey; x and y are the point on public/world-map.svg. The data arrives with the deployment: the v19 seed
+  // (seedCityPointsFromBundle) fills the table from the bundled src/analytics/cities.json (GeoNames, CC BY 4.0,
+  // made by scripts/world-cities.ts) when a database file opens it empty — the file is a one-time migration seed,
+  // never read at runtime.
   `
   CREATE TABLE IF NOT EXISTS city_points (
     key TEXT PRIMARY KEY,
@@ -597,6 +600,9 @@ export class Db {
     // WAL is required by Litestream; busy_timeout covers Litestream's brief checkpoint locks.
     this.sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
     this.migrate();
+    // A database file opens with the bundled city points seeded, so a deploy of this code applies the v19 data
+    // itself; in-memory databases (tests) skip it, they set their own points.
+    if (path !== ':memory:') this.seedCityPointsFromBundle();
     this.retireBlogTables();
     this.ensurePermissions();
   }
@@ -1447,6 +1453,31 @@ export class Db {
       throw err;
     }
     return keys.length;
+  }
+
+  // The v19 seed, run on every open of a database file (never for :memory:, whose tests set their own points):
+  // while the table is empty, fill it from the bundled src/analytics/cities.json. This makes the JSON→SQLite
+  // migration self-applying — the deployed image carries the file, so a deploy needs no operator step — and
+  // idempotent in every direction: a table that already has points (imported by scripts/import-city-points.ts
+  // before the deploy, seeded on an earlier open, or replaced by scripts/world-cities.ts) is left alone, and
+  // once the points are in, nothing at runtime reads the file. The file can be dropped from the repo in a
+  // follow-up once this revision has run on every live system (docs/json-to-sqlite.md).
+  private seedCityPointsFromBundle(): void {
+    const { c } = this.sqlite.prepare('SELECT COUNT(*) AS c FROM city_points').get() as { c: number };
+    if (c > 0) return;
+    let raw: string;
+    try {
+      raw = readFileSync(new URL('./analytics/cities.json', import.meta.url), 'utf8');
+    } catch {
+      console.warn('city points: the bundled seed file is missing and the table is empty; the map falls back to country points');
+      return;
+    }
+    try {
+      const n = this.setCityPoints(parseCityPoints(JSON.parse(raw)));
+      console.log(`city points: seeded ${n} entries from the bundled cities.json (the v19 migration's data)`);
+    } catch (err) {
+      console.warn(`city points: the bundled seed file is unreadable (${String(err)}); the map falls back to country points`);
+    }
   }
 
   audit(actor: string, action: string, target: string, detail?: unknown) {

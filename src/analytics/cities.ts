@@ -9,3 +9,21 @@ export function cityPoint(points: Record<string, [number, number]>, countryId: s
   if (!city || city === '(not set)') return null;
   return points[cityKey(countryId, city)] ?? null;
 }
+
+// A cities.json file: an object mapping "COUNTRY|city" to [x, y]. Keys are re-derived with cityKey so an entry
+// that wouldn't be found the way the map looks it up (accents, case) is fixed on the way in. Throws on anything
+// malformed. Used by the v19 seed in db.ts and by scripts/import-city-points.ts.
+export function parseCityPoints(raw: unknown): Record<string, [number, number]> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('the file must be a JSON object');
+  const out: Record<string, [number, number]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(value) || value.length !== 2 || !value.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      throw new Error(`"${key}": the point must be [x, y] of finite numbers`);
+    }
+    const [countryId, ...cityParts] = key.split('|');
+    const city = cityParts.join('|');
+    if (!countryId || !city) throw new Error(`"${key}": the key must be COUNTRY|city`);
+    out[cityKey(countryId, city)] = [value[0], value[1]];
+  }
+  return out;
+}

@@ -398,7 +398,7 @@ export function registerListingPages(app: Hono, h: ListingHelpers) {
       });
     const checked = run ? html` Availability from the latest daily check, ${ago(run.checked_at)}: ${run.fail_count} failing, ${run.warn_count} worth a look (hover a result for why).` : ' No availability checks yet.';
     const sub = html`${count((l) => !!l.published)} of ${all.length} games are on the site; ${count(onCdn)} play from the Vault CDN. ${feat.games.length} of at most ${MAX_FEATURED} are featured on the home page, in ascending sequence (ties by title). Rows are in Testing Status order — Failure first, then Needs Review, then Passing — and within each group, featured games keep that order, then the rest by page address.${checked} The site is built from /v1/catalog.`;
-    const actions = html`<a class="btn" href="https://github.com/${h.deps.adminRepository}/actions/workflows/check-games.yml" target="_blank" rel="noopener">Run a check ↗</a><a class="btn" href="/v1/catalog" target="_blank">Catalog JSON ↗</a><button type="button" class="btn pri" data-open="add-game">Add Game</button>`;
+    const actions = html`<a class="btn" href="https://github.com/${h.deps.adminRepository}/actions/workflows/check-games.yml" target="_blank" rel="noopener">Run a check ↗</a><a class="btn" href="/v1/catalog" target="_blank">Catalog JSON ↗</a>${featuring ? html`<button type="button" class="btn" data-open="bulk-upload">Bulk upload</button>` : ''}<button type="button" class="btn pri" data-open="add-game">Add Game</button>`;
     // Add Game: a new site listing (draft) in any studio, the same as a studio's "Put it on the site".
     const studios = db.studios().sort((a, b) => a.name.localeCompare(b.name));
     const addGame = html`<dialog id="add-game"><form data-api="/portal/api/vault/listings" class="dlg" data-then="reload">
@@ -409,11 +409,28 @@ export function registerListingPages(app: Hono, h: ListingHelpers) {
         <label class="field"><span class="lab">Studio</span><select name="studio" required><option value="">Choose a studio…</option>${studios.map((s) => html`<option value="${s.slug}">${s.name}</option>`)}</select></label>
         <div class="dlg-foot"><span class="err" role="status" aria-live="polite"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Add Game</button></div>
       </form></dialog>`;
+    // Bulk upload: a template download, a file input, a dry-run preview, and a create button.
+    const bulkUpload = html`<dialog id="bulk-upload" class="dlg bulk-upload">
+        <h2>Bulk upload games</h2>
+        <p class="small">Upload a spreadsheet exported from Google Sheets (an .xlsx or CSV file) to create new game listings.
+        <a href="/portal/api/bulk-upload/template" download>Download the template</a>.</p>
+        <label class="field"><span class="lab">Studio</span><select name="studio" required><option value="">Choose a studio…</option>${studios.map((s) => html`<option value="${s.slug}">${s.name}</option>`)}</select></label>
+        <div class="field"><span class="lab">Spreadsheet file</span>
+          <input type="file" id="bulk-upload-file" accept=".csv,.xlsx" aria-label="Spreadsheet file to upload">
+        </div>
+        <div id="bulk-upload-results" role="status" aria-live="polite"></div>
+        <div class="dlg-foot">
+          <span class="err" role="status" aria-live="polite"></span>
+          <button type="button" class="btn" data-close>Cancel</button>
+          <button type="button" class="btn" id="bulk-upload-dry-run" disabled>Check</button>
+          <button type="button" class="btn pri" id="bulk-upload-create" disabled>Create</button>
+        </div>
+      </dialog>`;
     const body = html`${head('Games', sub, actions)}
       ${queue.length ? html`<h2>Waiting for Vault (${queue.length})</h2><div class="grid">${queue}</div>` : html`<div class="card"><p class="muted">No site changes are waiting for review.</p></div>`}
       <div class="tbl-wrap" style="margin-top:22px"><table class="site-games"><thead><tr><th scope="col" class="catalog-thumb">Image</th><th>Game</th><th>Studio</th><th>Featured</th><th>Hosted by</th>${AVAILABILITY_HEADS}<th>Last edit</th></tr></thead>
         <tbody>${rows.length ? rows : html`<tr><td colspan="${COLS}" class="muted">No games yet.</td></tr>`}</tbody></table></div>
-      ${featuring ? '' : html`<p class="small muted">Only Vault staff who can edit game/studio content can change the featured games.</p>`}${addGame}`;
+      ${featuring ? '' : html`<p class="small muted">Only Vault staff who can edit game/studio content can change the featured games.</p>`}${addGame}${featuring ? bulkUpload : ''}`;
     return h.page(c, 'Games', body, { active: 'vault-listings' });
   });
 

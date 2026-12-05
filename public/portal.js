@@ -658,3 +658,131 @@
     } catch { /* no build info: leave the line empty */ }
   })();
 })();
+
+// Bulk upload: file pick, dry-run preview, and create.
+(function () {
+  const dlg = document.getElementById('bulk-upload');
+  if (!dlg) return;
+  const fileInput = dlg.querySelector('#bulk-upload-file');
+  const resultsEl = dlg.querySelector('#bulk-upload-results');
+  const dryRunBtn = dlg.querySelector('#bulk-upload-dry-run');
+  const createBtn = dlg.querySelector('#bulk-upload-create');
+  const errEl = dlg.querySelector('.err');
+  let upload = null; // the last dry-run's { name, data }, reused on create so the file isn't re-read
+
+  // The create endpoint path: for the vault page it's /portal/api/vault/bulk-upload/create (studio in the
+  // dialog's data-studio attribute, or chosen); for the studio page it's /portal/api/s/<slug>/bulk-upload/create.
+  const studioSlug = dlg.dataset.studio || '';
+  const createPath = studioSlug
+    ? '/portal/api/s/' + studioSlug + '/bulk-upload/create'
+    : '/portal/api/vault/bulk-upload/create';
+
+  // The dry-run/create responses echo raw cell text (slugs, titles, error messages). Escape
+  // every value before it goes into innerHTML, so a studio's file can't run script in the
+  // reviewing user's session — the same rule the server-rendered portal follows with escape().
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  fileInput.addEventListener('change', () => {
+    upload = null;
+    resultsEl.innerHTML = '';
+    errEl.textContent = '';
+    dryRunBtn.disabled = !fileInput.files.length;
+    createBtn.disabled = true;
+  });
+
+  // Reads the chosen file as base64 so a binary .xlsx survives the JSON upload; the server picks
+  // CSV vs .xlsx from the file name. Returns { name, data } or null when no file is chosen.
+  async function readUploadFile() {
+    const file = fileInput.files[0];
+    if (!file) return null;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return { name: file.name, data: btoa(bin) };
+  }
+
+  dryRunBtn.addEventListener('click', async () => {
+    errEl.textContent = '';
+    resultsEl.innerHTML = '<p class="small muted">Checking…</p>';
+    dryRunBtn.disabled = true;
+    try {
+      const up = await readUploadFile();
+      if (!up) { errEl.textContent = 'Choose a file first.'; resultsEl.innerHTML = ''; return; }
+      // Send the target studio so the preview applies the same "made by" default the create will.
+      const body = { ...up };
+      if (studioSlug) body.studio = studioSlug;
+      else { const sel = dlg.querySelector('select[name=studio]'); if (sel && sel.value) body.studio = sel.value; }
+      const res = await fetch('/portal/api/bulk-upload/dry-run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vault-portal' },
+        body: JSON.stringify(body),
+      });
+      const j = await res.json();
+      if (!res.ok || j.ok === false) {
+        const msg = j.error || (j.errors || []).map((e) => e.message || e).join(' ');
+        errEl.textContent = msg;
+        resultsEl.innerHTML = '';
+        return;
+      }
+      const rows = j.results || [];
+      const okCount = rows.filter((r) => r.ok).length;
+      const badCount = rows.length - okCount;
+      let html = '<p class="small">' + rows.length + ' row' + (rows.length === 1 ? '' : 's') + ': ' + okCount + ' valid' + (badCount ? ', ' + badCount + ' with errors' : '') + '.</p>';
+      if (badCount) {
+        html += '<ul class="bulk-errors">';
+        for (const r of rows.filter((x) => !x.ok)) {
+          const name = esc(r.slug || r.title || '?');
+          const errs = (r.errors || []).map(esc).join('; ');
+          html += '<li>Row ' + esc(r.row) + ' (' + name + '): ' + errs + '</li>';
+        }
+        html += '</ul>';
+      }
+      resultsEl.innerHTML = html;
+      // Reuse the exact bytes that were validated for the create call, and only enable Create when
+      // every row is valid.
+      upload = up;
+      createBtn.disabled = !j.allValid;
+    } catch (e) {
+      errEl.textContent = e.message || 'Something went wrong.';
+    } finally {
+      dryRunBtn.disabled = false;
+    }
+  });
+
+  createBtn.addEventListener('click', async () => {
+    errEl.textContent = '';
+    createBtn.disabled = true;
+    resultsEl.innerHTML = '<p class="small muted">Creating…</p>';
+    try {
+      const body = { ...(upload || await readUploadFile()) };
+      // For the vault endpoint, the studio is chosen in the dialog (a select). For the studio endpoint it's in the path.
+      if (!studioSlug) {
+        const sel = dlg.querySelector('select[name=studio]');
+        body.studio = sel ? sel.value : '';
+      }
+      const res = await fetch(createPath, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vault-portal' },
+        body: JSON.stringify(body),
+      });
+      const j = await res.json();
+      if (!res.ok) {
+        errEl.textContent = j.error || 'Something went wrong.';
+        resultsEl.innerHTML = '';
+        createBtn.disabled = false;
+        return;
+      }
+      const created = j.created || [];
+      resultsEl.innerHTML = '<p class="small" role="status">' + created.length + ' game' + (created.length === 1 ? '' : 's') + ' created: ' + created.map(esc).join(', ') + '.</p>';
+      createBtn.disabled = true;
+      dryRunBtn.disabled = true;
+      // Close after a short delay so the user can see the result.
+      setTimeout(() => dlg.close(), 2000);
+    } catch (e) {
+      errEl.textContent = e.message || 'Something went wrong.';
+      createBtn.disabled = false;
+    }
+  });
+})();

@@ -32,6 +32,7 @@ jobs:
   publish:
     name: Portal publish (${{ matrix.environment }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # One run per environment at a time: a second run of the same branch would race the first's
     # commit, and the site's own deploy (which this starts) is not safe to overlap.
     # Staging and production are independent groups and run in parallel.
@@ -181,3 +182,20 @@ jobs:
         }
         console.log(`Published to ${repo} branch ${branch} (${commit.sha.slice(0, 7)}). Deploy (site) is starting.`);
         SCRIPT
+
+    - name: Job summary
+      if: ${{ !cancelled() }}
+      env:
+        ENVIRONMENT: ${{ matrix.environment }}
+        CHANGED: ${{ steps.check.outputs.changed }}
+      run: |
+        set -eu
+        echo "## Portal publish — $ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+        echo "" >> "$GITHUB_STEP_SUMMARY"
+        echo "| | |" >> "$GITHUB_STEP_SUMMARY"
+        echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+        echo "| Branch | $ENVIRONMENT |" >> "$GITHUB_STEP_SUMMARY"
+        echo "| Portal-data paths | content/, data/, static/, assets/ |" >> "$GITHUB_STEP_SUMMARY"
+        echo "| Build | hugo (version from the Dockerfile) — runs in vault-site's Deploy (site) |" >> "$GITHUB_STEP_SUMMARY"
+        echo "| Deploy | Cloudflare Worker — runs in vault-site's Deploy (site) |" >> "$GITHUB_STEP_SUMMARY"
+        echo "| Data changed | $([ "$CHANGED" = "true" ] && echo "yes" || echo "no (skipped)") |" >> "$GITHUB_STEP_SUMMARY"

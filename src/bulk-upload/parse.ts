@@ -151,7 +151,15 @@ export function parseUploadBytes(fileName: string, bytes: Uint8Array): ParseResu
     let rows: { cells: string[]; row: number }[];
     try {
       rows = readXlsx(bytes);
-    } catch {
+    } catch (err) {
+      // readXlsx enforces a structural row ceiling (MAX_ROWS_TO_READ) so a huge sheet is never
+      // materialised whole; when it bails for that reason, report the product limit exactly as
+      // finish() does for a CSV. Every other throw (zip bomb, absurd column, corrupt XML) is an
+      // unreadable file and gets the friendly re-export message.
+      const reason = err instanceof Error ? err.message : '';
+      if (/too many rows/i.test(reason)) {
+        return { ok: false, errors: [{ field: 'file', message: 'The file has too many rows; the maximum is ' + MAX_ROWS + '.' }] };
+      }
       return { ok: false, errors: [{ field: 'file', message: 'That .xlsx file could not be read. Re-export it from Google Sheets (File > Download > Microsoft Excel .xlsx) and try again.' }] };
     }
     return finish(rows.map((r) => ({ cells: r.cells, row: r.row })));

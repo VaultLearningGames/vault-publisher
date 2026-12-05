@@ -373,3 +373,58 @@ describe('xlsx sharedStrings with empty runs', () => {
     assert.equal(r.rows![0].row_!.title, 'Alpha Game');
   });
 });
+
+describe('readXlsx bounds the cell column index', () => {
+  test('a crafted huge column reference is refused, not turned into a giant sparse array', () => {
+    // A single cell whose reference maps to a column index in the millions (`AAAAAA1` ≈ 1.2e7).
+    // Without a ceiling, `cells[ci] = value` plus the sparse-array fill loop would allocate
+    // gigabytes / hang the process — the zip-bomb byte caps do NOT catch this. The reader must
+    // bail out, and parseUploadBytes must surface the friendly re-export error.
+    const sheet = '<worksheet><sheetData>'
+      + '<row r="1"><c r="A1" t="inlineStr"><is><t>slug</t></is></c><c r="B1" t="inlineStr"><is><t>title</t></is></c></row>'
+      + '<row r="2"><c r="AAAAAA2" t="s"><v>0</v></c></row>'
+      + '</sheetData></worksheet>';
+    const buf = new Uint8Array(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.from(sheet, 'utf8') }]));
+    assert.ok(buf.length < 1024 * 1024, 'the crafted .xlsx stays under the 1 MB upload cap');
+
+    assert.throws(() => readXlsx(buf), /too many columns/i);
+    const r = parseUploadBytes('wide.xlsx', buf);
+    assert.equal(r.ok, false);
+    assert.ok(r.errors!.some((e) => /could not be read|re-export/i.test(e.message)), 'a re-export hint is returned');
+  });
+
+  test('a column within the ceiling is accepted (the guard is not over-eager)', () => {
+    // Column "ALL" is index 1049-1 = ... but we only need < 1024. "AN" = 26*1+14-1 = 39 (< 1024).
+    const sheet = '<worksheet><sheetData>'
+      + '<row r="1"><c r="A1" t="inlineStr"><is><t>slug</t></is></c><c r="AN1" t="inlineStr"><is><t>title</t></is></c></row>'
+      + '<row r="2"><c r="A2" t="inlineStr"><is><t>alpha</t></is></c><c r="AN2" t="inlineStr"><is><t>Alpha Game</t></is></c></row>'
+      + '</sheetData></worksheet>';
+    const buf = new Uint8Array(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.from(sheet, 'utf8') }]));
+    const rows = readXlsx(buf);
+    // AN is column index 39, so the row array is 40 long with the title at index 39.
+    assert.equal(rows[1].cells.length, 40);
+    assert.equal(rows[1].cells[39], 'Alpha Game');
+  });
+});
+
+describe('readXlsx bounds the number of rows read', () => {
+  test('a sheet with more rows than the structural ceiling is refused with the row-limit message', () => {
+    // 10,001 self-closing rows — just over the reader's structural ceiling (MAX_ROWS_TO_READ=10000),
+    // far over the product cap (200). Each `<row/>` is a few bytes, so the file stays tiny; the point
+    // is that readXlsx must stop before materialising the whole sheet, and the caller must report the
+    // row limit rather than inflating/parsing all of them first.
+    const sheet = '<worksheet><sheetData>'
+      + Array.from({ length: 10_001 }, (_, i) => `<row r="${i + 1}"/>`).join('')
+      + '</sheetData></worksheet>';
+    const buf = new Uint8Array(makeZip([{ name: 'xl/worksheets/sheet1.xml', data: Buffer.from(sheet, 'utf8') }]));
+    assert.ok(buf.length < 1024 * 1024, 'the crafted .xlsx stays under the 1 MB upload cap');
+
+    assert.throws(() => readXlsx(buf), /too many rows/i);
+    const r = parseUploadBytes('huge.xlsx', buf);
+    assert.equal(r.ok, false);
+    assert.ok(
+      r.errors!.some((e) => /too many rows/i.test(e.message) && e.message.includes(String(MAX_ROWS))),
+      'the product row limit is reported',
+    );
+  });
+});

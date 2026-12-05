@@ -27,6 +27,16 @@ const MAX_ENTRIES = 128; // a Sheets export has a handful of parts (workbook, sh
 const MAX_INFLATED_PER_ENTRY = 8 * 1024 * 1024; // 8 MB per part.
 const MAX_INFLATED_TOTAL = 8 * 1024 * 1024; // 8 MB total across all parts.
 
+// Structural ceilings on the parsed worksheet, independent of the zip-bomb size limits above. A
+// crafted cell reference like `AAAAAA1` maps to column ~3.2e8; without a ceiling that turns one
+// sub-1 KB .xlsx into a ~3.2e8-long sparse array (then a fill loop over it) — an OOM/hang the byte
+// limits above do NOT catch. These bound memory before any such allocation: a real Google-Sheets
+// upload of the 10-column template is far under both. (The product row limit is still enforced on
+// the parsed rows in parse.ts/finish(), which gives the user the precise "too many rows" message;
+// this ceiling only stops a pathological sheet from being materialised whole.)
+const MAX_COLUMNS = 1024; // widest column index a cell reference may name.
+const MAX_ROWS_TO_READ = 10_000; // structural ceiling on rows parsed (>> the product MAX_ROWS).
+
 // Unzips into a map of entry name to (already-inflated) bytes. Supports stored (0) and deflate (8).
 export function unzip(bytes: Uint8Array): Map<string, Uint8Array> {
   // Locate the end-of-central-directory record (a comment can trail it, so scan backwards).
@@ -157,6 +167,7 @@ export function readXlsx(bytes: Uint8Array): XlsxCell[] {
   const rowRe = /<row(?:\s[^>]*)?\/>|<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g;
   let rowMatch: RegExpExecArray | null;
   while ((rowMatch = rowRe.exec(xml)) !== null) {
+    if (rows.length >= MAX_ROWS_TO_READ) throw new Error('the xlsx has too many rows');
     const rowXml = rowMatch[0];
     const rowAttr = rowXml.match(/\br="(\d+)"/);
     const rowNum = rowAttr ? parseInt(rowAttr[1]!, 10) : rows.length + 1;
@@ -185,6 +196,10 @@ export function readXlsx(bytes: Uint8Array): XlsxCell[] {
         if (v) value = decodeEntities(v[1]);
       }
       const ci = ref ? columnIndex(ref[1]!) : autoCol;
+      // Bail on an absurd column index (e.g. a crafted `<c r="AAAAAA1"/>` → ~3.2e8) BEFORE writing
+      // into the array, so we never materialise a giant sparse array. Throws out to readXlsx's
+      // caller, which surfaces the friendly 'could not be read / re-export' error.
+      if (!Number.isFinite(ci) || ci < 0 || ci >= MAX_COLUMNS) throw new Error('the xlsx has a cell in too many columns');
       cells[ci] = value;
       autoCol = ci + 1;
     }
